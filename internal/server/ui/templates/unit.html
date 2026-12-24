@@ -1,0 +1,16 @@
+{{define "main"}}{{$p := .Data.U}}{{template "unit-head" $p}}
+<div class="cols three">
+<nav class="sticky" aria-label="Sections">{{template "unit-menu" $p}}
+  {{if $p.More}}<div class="menu-title">Extend it with a wizard</div><ul class="menu-list">{{range $p.More}}{{range .Cards}}<li><a href="/wizards/{{.ID}}{{.Query}}">{{icon .Icon}} {{.Title}}</a></li>{{end}}{{end}}</ul>{{end}}
+</nav>
+<div class="stack" id="sections">
+  {{$editor := .Data.Editor}}{{range $p.Sections}}
+  {{if eq . "packages"}}{{template "unit-packages" $p}}{{else if eq . "options"}}{{if $editor}}{{template "unit-options-with" dict "P" $p "Editor" $editor}}{{else}}{{template "unit-options" $p}}{{end}}
+  {{else if eq . "modules"}}{{template "unit-modules" $p}}{{else if eq . "homes"}}{{template "unit-homes" $p}}{{else if eq . "files"}}{{template "unit-files" $p}}
+  {{else if eq . "disk"}}{{template "unit-disk" $p}}{{else if eq . "hardware"}}{{template "unit-hardware" $p}}{{else if eq . "images"}}{{template "unit-images" $p}}
+  {{else if eq . "shell"}}{{template "unit-shell" $p}}{{else if eq . "recipe"}}{{template "unit-recipe" $p}}{{else if eq . "module"}}{{template "unit-module" $p}}
+  {{else if eq . "general"}}{{template "unit-general" $p}}{{end}}{{end}}
+</div>
+<aside class="sticky"><div id="side" hx-get="{{$p.At}}/side" hx-trigger="change, edited from:body" hx-target="this" hx-swap="innerHTML show:none" hx-include="#side input[name=file]:checked">{{template "unit-side" .Data.Side}}</div></aside>
+</div>
+{{if $p.Editable}}<dialog id="unit-json" aria-label="Edit as JSON"></dialog>{{end}}{{end}}

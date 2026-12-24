@@ -1,0 +1,82 @@
+{{define "flash"}}<div class="flash {{if eq .Kind "success"}}success-box{{else}}{{.Kind}}{{end}}" role="status">
+  {{if eq .Kind "success"}}{{icon "check-circle"}}{{else if eq .Kind "warn"}}{{icon "alert"}}{{else if eq .Kind "error"}}{{icon "alert"}}{{else}}{{icon "info"}}{{end}}
+  <div class="grow markdown">{{md .Text}}</div>
+  <button type="button" class="btn quiet icon-only sm" data-close aria-label="Close">{{icon "x"}}</button>
+</div>{{end}}
+
+{{define "problem"}}<div class="flash error" role="alert">{{icon "alert"}}
+  <div class="grow stack-sm">
+    <p class="strong">{{upper .Message}}</p>
+    {{template "problem-details" .}}
+  </div>
+  <button type="button" class="btn quiet icon-only sm" data-close aria-label="Close">{{icon "x"}}</button>
+</div>{{end}}
+
+{{define "problem-details"}}
+  {{with .Explanation}}
+    {{if and .Title (ne .Title $.Message)}}<p class="strong">{{.Title}}</p>{{end}}
+    {{if .File}}<p class="small muted">In <code>{{.File}}{{if .Line}}:{{.Line}}{{end}}</code></p>{{end}}
+    {{if .Advice}}<div class="markdown">{{md .Advice}}</div>{{end}}
+    {{if .Got}}<p>The right hash is <code>{{.Got}}</code></p>{{end}}
+    {{if .Detail}}<details><summary class="small muted">What Nix said</summary><pre class="mt-sm">{{.Detail}}</pre></details>{{end}}
+  {{end}}
+{{end}}
+
+{{/* cmd: a command to copy. */}}
+{{define "cmd"}}{{$id := uid}}<div class="cmd"><pre id="{{$id}}">{{.}}</pre><button type="button" class="btn quiet icon-only sm" data-copy="{{$id}}" title="Copy" aria-label="Copy">{{icon "copy"}}</button></div>{{end}}
+
+{{/* source: highlighted code with a title. Path, Content */}}
+{{define "source"}}{{$id := uid}}<div class="code-box">
+  <div class="box-head"><span class="mono grow cut">{{.Path}}</span><button type="button" class="btn quiet icon-only sm" data-copy="{{$id}}" title="Copy" aria-label="Copy">{{icon "copy"}}</button></div>
+  <pre class="chroma" id="{{$id}}">{{highlight .Path .Content}}</pre>
+</div>{{end}}
+
+{{define "status-icon"}}{{if eq . "succeeded"}}{{icon "check-circle-fill" "success"}}{{else if eq . "failed"}}{{icon "x-circle-fill" "danger"}}{{else if eq . "running"}}{{icon "sync" "attention" "spin"}}{{else if eq . "queued"}}{{icon "clock" "muted"}}{{else if eq . "cancelled"}}{{icon "stop" "muted"}}{{else}}{{icon "skip" "muted"}}{{end}}{{end}}
+
+{{define "visibility"}}{{if eq . "public"}}<span class="label">{{icon "globe"}} Public</span>{{else if eq . "unlisted"}}<span class="label">{{icon "link"}} Secret link</span>{{else}}<span class="label">{{icon "lock"}} Private</span>{{end}}{{end}}
+
+{{define "flake-row"}}<div class="box-row top">
+  <span class="muted">{{icon "repo"}}</span>
+  <div class="grow">
+    <div class="row wrap"><a class="strong" href="/{{.Flake}}">{{.Flake}}</a>{{template "visibility" .Visibility}}{{if .Release}}<span class="label green">{{icon "tag"}} v{{.Release}}</span>{{end}}</div>
+    {{if .Description}}<div class="muted">{{.Description}}</div>{{end}}
+    <div class="row wrap small muted mt-sm">{{range .Units}}<span class="row nowrap">{{icon (iconOf .)}} {{.}}</span>{{end}}{{range .Tags}}<a class="topic" href="/flakes?category={{.}}">{{.}}</a>{{end}}<span>Changed {{ago .Updated}}</span></div>
+  </div>
+</div>{{end}}
+
+{{define "job-row"}}<a class="box-row link plain" href="/jobs/{{.ID}}">
+  {{template "status-icon" .Status}}
+  <div class="grow"><div class="strong cut">{{.Title}}</div><div class="small muted">{{with .Flake}}{{.}} · {{end}}{{ago .Created}}</div></div>
+  <span class="small muted">#{{.ID}}</span>
+</a>{{end}}
+
+{{define "wizard-card"}}<a class="card" href="/wizards/{{.ID}}{{.Query}}"><span class="row">{{icon .Icon}} {{.Title}}</span><span class="muted">{{.Summary}}</span></a>{{end}}
+
+{{define "blank"}}<div class="blank">{{icon .icon "big"}}<h3>{{.title}}</h3><p class="muted">{{.text}}</p></div>{{end}}
+
+{{/* findings: Base, Findings, Editable, Units (show which unit) */}}
+{{define "findings"}}{{range .Findings}}<div class="box-row top">
+  {{if eq (print .Severity) "error"}}{{icon "x-circle-fill" "danger"}}{{else if eq (print .Severity) "warning"}}{{icon "alert" "attention"}}{{else}}{{icon "info" "accent"}}{{end}}
+  <div class="grow">
+    <div class="markdown">{{if and .Unit (not $.Unit)}}<a class="label" href="{{$.Base}}/{{.Unit}}">{{.Unit}}</a> {{end}}{{md .Message}}</div>
+    {{if and $.Editable .Fixes}}<div class="row wrap mt-sm">{{range .Fixes}}<form method="post" action="{{$.Base}}/apply" class="row">
+      <input type="hidden" name="changes" value="{{json .Changes}}"><input type="hidden" name="back" value="{{$.Back}}"><button class="btn sm">{{icon "tools"}} {{.Title}}</button></form>{{end}}</div>{{end}}
+  </div>
+  <span class="small muted hide-small">{{.Code}}</span>
+</div>{{end}}{{end}}
+
+{{/* Search results that add something to a list of chips. List, Packages */}}
+{{define "pick-packages"}}{{range .Packages}}<button type="button"{{if $.Fill}} data-fill="{{$.Fill}}" data-value="{{.Attr}}"{{else}} data-chip="{{.Attr}}" data-list="{{$.List}}"{{end}}>
+  <span class="grow"><b class="mono">{{.Attr}}</b> <span class="muted small">{{.Version}}</span>{{if not .Free}} <span class="label yellow">non-free</span>{{end}}<br><span class="muted small">{{cut 110 .Description}}</span></span>{{icon "plus"}}</button>{{else}}{{if .Query}}<div class="muted">Nothing found for {{.Query}}.</div>{{end}}{{end}}{{end}}
+
+{{define "pick-hardware"}}{{range .Profiles}}<button type="button" data-fill="{{$.List}}" data-value="{{.Attr}}"><span class="grow"><b>{{.Title}}</b><br><span class="muted small mono">{{.Attr}}</span></span>{{icon "check"}}</button>{{else}}{{if .Query}}<div class="muted">No profile found for {{.Query}}. Without one the installer still detects your hardware.</div>{{end}}{{end}}{{end}}
+
+{{define "pager"}}{{if gt .Total .Limit}}<div class="row mt"><span class="muted small">{{add .Offset 1}}–{{.Last}} of {{.Total}}</span><span class="end row">
+  {{if .Offset}}<a class="btn sm" href="{{.Prev}}">Previous</a>{{end}}{{if lt .Last .Total}}<a class="btn sm" href="{{.Next}}">Next</a>{{end}}</span></div>{{end}}{{end}}
+
+{{define "partitions"}}<div class="disk-plan">{{range .}}<div class="mt-sm">{{if .Title}}<div class="small muted mb-sm">{{.Title}}</div>{{end}}
+  <svg viewBox="0 0 1000 44" preserveAspectRatio="none" role="img" aria-label="Partitions">{{range .Parts}}<rect class="p{{.Color}}" x="{{.X}}" y="0" width="{{.W}}" height="44"><title>{{.Name}} {{.Size}}</title></rect>{{end}}</svg>
+  <div class="disk-legend">{{range .Parts}}<span><i class="p{{.Color}}"></i><b>{{.Name}}</b> {{.Size}} <span class="muted">{{.Format}}{{with .Mount}} on {{.}}{{end}}</span></span>{{end}}</div></div>{{end}}</div>{{end}}
+
+{{/* index-note: a hint when packages and options are not indexed yet */}}
+{{define "index-note"}}{{if not .Sources}}<div class="flash warn">{{icon "database"}}<div class="grow"><p class="strong">Packages and options are being downloaded.</p><p>The search and most checks need them. The first time takes a few minutes, <a href="/jobs">the jobs</a> show how far it is.</p></div></div>{{end}}{{end}}

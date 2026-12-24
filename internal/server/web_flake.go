@@ -1,0 +1,554 @@
+package server
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+
+	"nixplore/internal/app"
+	"nixplore/internal/catalog"
+	"nixplore/internal/gen"
+	"nixplore/internal/known"
+	"nixplore/internal/model"
+	"nixplore/internal/store"
+	"nixplore/internal/vet"
+	"nixplore/internal/wizard"
+)
+
+func (s *Server) flakeRoutes(m *http.ServeMux) {
+	const f = "/{owner}/{flake}"
+	s.on(m, "GET "+f, s.overview)
+	s.on(m, "GET "+f+"/{$}", func(w http.ResponseWriter, r *http.Request) error { return leave(w, r, "/"+ref(r)) })
+	s.on(m, "GET "+f+"/code", s.code)
+	s.on(m, "GET "+f+"/code/{path...}", s.code)
+	s.on(m, "GET "+f+"/checks", s.checks)
+	s.on(m, "GET "+f+"/releases", s.releasesPage)
+	s.on(m, "GET "+f+"/releases/{number}", s.releasePage)
+	s.on(m, "GET "+f+"/history", s.history)
+	s.on(m, "GET "+f+"/settings", s.flakeSettings)
+	s.on(m, "POST "+f+"/apply", s.apply)
+	s.on(m, "POST "+f+"/do/{what}", s.act)
+	s.unitRoutes(m)
+	s.deployRoutes(m)
+	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		s.fail(w, r, &app.Problem{Code: app.NotFound, Message: "this page does not exist"})
+	})
+}
+
+// flakePage is what the pages of a flake have in common.
+type flakePage struct {
+	*app.FlakeView
+	Base     string // address of the flake
+	Tab      string
+	Findings []vet.Finding
+	Errors   int
+	Warnings int
+	LoggedIn bool
+	Local    bool
+}
+
+// Of returns the findings about a unit.
+func (f *flakePage) Of(unit string) []vet.Finding {
+	var out []vet.Finding
+	for _, x := range f.Findings {
+		if x.Unit == unit {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// Describe returns the description of a unit.
+func (f *flakePage) Describe(unit string) string {
+	if u, _ := f.Doc.Find(unit); u != nil {
+		return u.Description
+	}
+	return ""
+}
+
+func (s *Server) flake(r *http.Request, tab string) (*flakePage, error) {
+	v, err := run[*app.FlakeView](s, r, "get_flake", app.FlakeRef{Flake: ref(r)})
+	if err != nil {
+		return nil, err
+	}
+	who := app.ActorFrom(r.Context())
+	p := &flakePage{FlakeView: v, Base: "/" + ref(r), Tab: tab, LoggedIn: who.User != nil, Local: who.Local}
+	if v.Editable {
+		res, err := run[*app.VetResult](s, r, "vet_flake", app.FlakeRef{Flake: ref(r)})
+		if err != nil {
+			return nil, err
+		}
+		p.Findings = res.Findings
+		for _, f := range res.Findings {
+			switch f.Severity {
+			case vet.Error:
+				p.Errors++
+			case vet.Warning:
+				p.Warnings++
+			}
+		}
+	}
+	return p, nil
+}
+
+func (s *Server) flakeView(w http.ResponseWriter, r *http.Request, page, title string, f *flakePage, d data) {
+	if d == nil {
+		d = data{}
+	}
+	d["F"] = f
+	v := s.view(w, r, title, d)
+	v.Wide = page == "unit"
+	s.page(w, http.StatusOK, page, v)
+}
+
+func (s *Server) overview(w http.ResponseWriter, r *http.Request) error {
+	if to := strings.TrimSuffix(r.URL.Path, ".git"); to != r.URL.Path {
+		return leave(w, r, to) // the address for git, opened in a browser
+	}
+	f, err := s.flake(r, "overview")
+	if err != nil {
+		return err
+	}
+	readme := f.Doc.Readme
+	if readme == "" {
+		readme = gen.Readme(f.Doc)
+	}
+	d := data{"Readme": readme, "Kinds": model.Kinds}
+	if f.Editable {
+		d["Groups"] = wizards("?flake="+url.QueryEscape(f.Ref()), nil)
+		d["Archs"] = model.Systems
+	}
+	s.flakeView(w, r, "flake", f.Ref(), f, d)
+	return nil
+}
+
+// entry is a line of the list of files.
+type entry struct {
+	Name, Path string
+	Depth      int
+	Folder     bool
+}
+
+// entries lists folders before files. A folder with nothing but another folder
+// in it shares a line with that one.
+func entries(tree gen.Tree) []entry {
+	var out []entry
+	var walk func(prefix string, files []string, depth int)
+	walk = func(prefix string, files []string, depth int) {
+		var folders, here []string
+		inside := map[string][]string{}
+		for _, f := range files {
+			dir, rest, ok := strings.Cut(f, "/")
+			if !ok {
+				here = append(here, f)
+				continue
+			}
+			if inside[dir] == nil {
+				folders = append(folders, dir)
+			}
+			inside[dir] = append(inside[dir], rest)
+		}
+		slices.Sort(folders)
+		slices.Sort(here)
+		for _, name := range folders {
+			list := inside[name]
+			for {
+				dir, _, ok := strings.Cut(list[0], "/")
+				if !ok || slices.ContainsFunc(list, func(f string) bool { return !strings.HasPrefix(f, dir+"/") }) {
+					break
+				}
+				name += "/" + dir
+				for i := range list {
+					list[i] = list[i][len(dir)+1:]
+				}
+			}
+			out = append(out, entry{name, prefix + name, depth, true})
+			walk(prefix+name+"/", list, min(depth+1, 6))
+		}
+		for _, name := range here {
+			out = append(out, entry{name, prefix + name, depth, false})
+		}
+	}
+	files := make([]string, len(tree))
+	for i, f := range tree {
+		files[i] = f.Path
+	}
+	walk("", files, 0)
+	return out
+}
+
+func (s *Server) code(w http.ResponseWriter, r *http.Request) error {
+	f, err := s.flake(r, "code")
+	if err != nil {
+		return err
+	}
+	files, err := run[*app.FilesResult](s, r, "get_files", app.FilesRequest{Flake: ref(r), Release: r.FormValue("release")})
+	if err != nil {
+		return err
+	}
+	want := r.PathValue("path")
+	if want == "" {
+		want = "flake.nix"
+	}
+	file, ok := files.Files.Get(want)
+	if !ok {
+		// A folder opens with its most important file.
+		for _, x := range files.Files {
+			if rest, inside := strings.CutPrefix(x.Path, strings.TrimSuffix(want, "/")+"/"); inside && (!ok || rest == "default.nix") {
+				file, ok = x, true
+			}
+		}
+		want = file.Path
+	}
+	if !ok {
+		want = r.PathValue("path")
+		return &app.Problem{Code: app.NotFound, Message: "there is no file " + want + " in this version"}
+	}
+	if r.FormValue("raw") != "" {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		fmt.Fprint(w, file.Content)
+		return nil
+	}
+	var numbers strings.Builder
+	for i := range strings.Count(strings.TrimSuffix(file.Content, "\n"), "\n") + 1 {
+		fmt.Fprintln(&numbers, i+1)
+	}
+	var releases []string
+	for i := f.Releases; i > 0; i-- {
+		releases = append(releases, fmt.Sprintf("v%d", i))
+	}
+	s.flakeView(w, r, "code", path.Base(want)+" · "+f.Ref(), f, data{"Files": files, "Entries": entries(files.Files), "File": file, "Numbers": numbers.String(),
+		"Release": r.FormValue("release"), "Releases": releases})
+	return nil
+}
+
+func (s *Server) checks(w http.ResponseWriter, r *http.Request) error {
+	f, err := s.flake(r, "checks")
+	if err != nil {
+		return err
+	}
+	jobs, err := run[app.JobList](s, r, "list_jobs", data{"flake": ref(r), "limit": 30})
+	if err != nil {
+		return err
+	}
+	var shown []*store.Job
+	for _, j := range jobs.Jobs {
+		if slices.Contains([]string{"check", "update", "release"}, j.Kind) && len(shown) < 8 {
+			shown = append(shown, j)
+		}
+	}
+	s.flakeView(w, r, "checks", "Checks · "+f.Ref(), f, data{"Jobs": shown})
+	return nil
+}
+
+func (s *Server) releasesPage(w http.ResponseWriter, r *http.Request) error {
+	f, err := s.flake(r, "releases")
+	if err != nil {
+		return err
+	}
+	l, err := run[*app.ReleaseList](s, r, "list_releases", app.FlakeRef{Flake: ref(r)})
+	if err != nil {
+		return err
+	}
+	s.flakeView(w, r, "releases", "Releases · "+f.Ref(), f, data{"Releases": l.Releases})
+	return nil
+}
+
+// diffLine is a line of a change with its colour.
+type diffLine struct{ Kind, Text string }
+
+func diffLines(diff string) []diffLine {
+	var out []diffLine
+	sc := bufio.NewScanner(strings.NewReader(diff))
+	sc.Buffer(nil, 1<<20)
+	for sc.Scan() {
+		t := sc.Text()
+		switch {
+		case strings.HasPrefix(t, "diff --git "):
+			_, name, _ := strings.Cut(t, " b/")
+			out = append(out, diffLine{"file", name})
+		case strings.HasPrefix(t, "@@"):
+			out = append(out, diffLine{"hunk", t})
+		case strings.HasPrefix(t, "+++"), strings.HasPrefix(t, "---"), strings.HasPrefix(t, "index "), strings.HasPrefix(t, "new file"), strings.HasPrefix(t, "deleted file"),
+			strings.HasPrefix(t, "similarity"), strings.HasPrefix(t, "rename "), strings.HasPrefix(t, "\\ No newline"):
+		case strings.HasPrefix(t, "+"):
+			out = append(out, diffLine{"add", t})
+		case strings.HasPrefix(t, "-"):
+			out = append(out, diffLine{"del", t})
+		default:
+			out = append(out, diffLine{"", t})
+		}
+		if len(out) > 3000 {
+			return append(out, diffLine{"hunk", "The rest is not shown. The command git log -p shows everything."})
+		}
+	}
+	return out
+}
+
+func (s *Server) releasePage(w http.ResponseWriter, r *http.Request) error {
+	f, err := s.flake(r, "releases")
+	if err != nil {
+		return err
+	}
+	x, err := run[*app.ReleaseView](s, r, "get_release", app.ReleaseRef{Flake: ref(r), Release: "v" + strings.TrimPrefix(r.PathValue("number"), "v")})
+	if err != nil {
+		return err
+	}
+	var systems []string // that images can be built of
+	for _, u := range f.Doc.Units {
+		if u.Kind == model.NixOS {
+			systems = append(systems, u.Ref())
+		}
+	}
+	s.flakeView(w, r, "release", x.Tag+" · "+f.Ref(), f, data{"R": x, "Diff": diffLines(x.Diff), "Systems": systems, "Images": known.Images})
+	return nil
+}
+
+func (s *Server) history(w http.ResponseWriter, r *http.Request) error {
+	f, err := s.flake(r, "history")
+	if err != nil {
+		return err
+	}
+	h, err := run[*app.HistoryResult](s, r, "list_history", app.HistoryRequest{Flake: ref(r), Limit: 200})
+	if err != nil {
+		return err
+	}
+	s.flakeView(w, r, "history", "History · "+f.Ref(), f, data{"H": h})
+	return nil
+}
+
+func (s *Server) flakeSettings(w http.ResponseWriter, r *http.Request) error {
+	f, err := s.flake(r, "settings")
+	if err != nil {
+		return err
+	}
+	if !f.Editable {
+		return &app.Problem{Code: app.Forbidden, Message: "only the owner can change this flake"}
+	}
+	mirrors, err := run[*app.MirrorList](s, r, "list_mirrors", app.FlakeRef{Flake: ref(r)})
+	if err != nil {
+		return err
+	}
+	var others []known.Flake // that are not an input yet
+	for _, k := range catalog.SearchFlakes("", "") {
+		if !slices.ContainsFunc(f.Doc.Inputs, func(in model.Input) bool { return in.Name == k.Name }) {
+			others = append(others, k)
+		}
+	}
+	doc, _ := json.MarshalIndent(f.Doc, "", "  ")
+	s.flakeView(w, r, "flake-settings", "Settings · "+f.Ref(), f, data{"Mirrors": mirrors.Mirrors, "Channels": known.Channels(), "Systems": model.Systems,
+		"Categories": known.FlakeCategories, "Known": others, "JSON": string(doc), "File": r.FormValue("file")})
+	return nil
+}
+
+// back is where to go after an action on a flake.
+func back(r *http.Request, otherwise string) string {
+	to := r.FormValue("back")
+	if base := "/" + ref(r); to == base || strings.HasPrefix(to, base+"/") || strings.HasPrefix(to, base+"?") {
+		return to
+	}
+	return otherwise
+}
+
+// apply performs changes that the page brought along, such as fixes.
+func (s *Server) apply(w http.ResponseWriter, r *http.Request) error {
+	var changes []model.Change
+	if err := decode(r.FormValue("changes"), &changes); err != nil {
+		return err
+	}
+	res, err := run[*app.EditResult](s, r, "edit_flake", app.EditRequest{Flake: ref(r), Changes: changes})
+	if err != nil {
+		return err
+	}
+	sayResult(w, res)
+	return leave(w, r, back(r, "/"+ref(r)))
+}
+
+func patch(v any) json.RawMessage {
+	b, _ := json.Marshal(v)
+	return b
+}
+
+// act performs the other actions of the pages.
+func (s *Server) act(w http.ResponseWriter, r *http.Request) error {
+	name, base := ref(r), "/"+ref(r)
+	id, _ := strconv.ParseInt(r.FormValue("id"), 10, 64)
+	job := func(j *app.JobView, err error) error {
+		if err != nil {
+			return err
+		}
+		return leave(w, r, fmt.Sprintf("/jobs/%d", j.ID))
+	}
+	edit := func(to string, changes ...model.Change) error {
+		res, err := run[*app.EditResult](s, r, "edit_flake", app.EditRequest{Flake: name, Changes: changes})
+		if err != nil {
+			return err
+		}
+		sayResult(w, res)
+		return leave(w, r, to)
+	}
+	switch what := r.PathValue("what"); what {
+	case "check":
+		return job(run[*app.JobView](s, r, "check_flake", app.CheckRequest{Flake: name, Until: app.Level(r.FormValue("until")), Units: r.Form["unit"], Release: r.FormValue("release")}))
+	case "fix":
+		res, err := run[*app.VetResult](s, r, "fix_flake", app.FlakeRef{Flake: name})
+		if err != nil {
+			return err
+		}
+		if len(res.Fixed) == 0 {
+			say(w, "", "Nothing could be fixed without your decision.")
+		} else {
+			say(w, "success", "Fixed:\n\n- %s", strings.Join(res.Fixed[:min(12, len(res.Fixed))], "\n- "))
+		}
+		return leave(w, r, back(r, base+"/checks"))
+	case "update":
+		return job(run[*app.JobView](s, r, "update_lock", app.LockRequest{Flake: name, Inputs: r.Form["input"], Until: app.Level(r.FormValue("until"))}))
+	case "release":
+		return job(run[*app.JobView](s, r, "create_release", app.ReleaseRequest{Flake: name, Notes: strings.TrimSpace(r.FormValue("notes")), Until: app.Level(r.FormValue("until")), Force: r.FormValue("force") != ""}))
+	case "image":
+		return job(run[*app.JobView](s, r, "build_image", app.ImageRequest{Flake: name, Unit: r.FormValue("unit"), Format: r.FormValue("format"), Release: r.FormValue("release")}))
+	case "fork":
+		f, err := run[*app.FlakeView](s, r, "fork_flake", app.ForkRequest{Flake: name, Name: strings.TrimSpace(r.FormValue("name"))})
+		if err != nil {
+			return err
+		}
+		say(w, "success", "This is your own copy of %s. Change what you like.", name)
+		return leave(w, r, "/"+f.Ref())
+	case "restore":
+		res, err := run[*app.EditResult](s, r, "restore_flake", app.RestoreRequest{Flake: name, Rev: number(r, "rev")})
+		if err != nil {
+			return err
+		}
+		sayResult(w, res)
+		return leave(w, r, base+"/history")
+	case "share":
+		if _, err := run[*app.ShareResult](s, r, "share_flake", app.ShareRequest{Flake: name, Visibility: store.Visibility(r.FormValue("visibility")), NewLink: r.FormValue("new_link") != ""}); err != nil {
+			return err
+		}
+		say(w, "success", "%s", map[string]string{"public": "Everybody who reaches this server can see the flake now. They get its latest release.", "unlisted": "Whoever has the secret link can see the flake now. They get its latest release.",
+			"private": "Only you can see the flake now."}[r.FormValue("visibility")])
+		return leave(w, r, base+"/settings#sharing")
+	case "mirror":
+		m, err := run[*store.Mirror](s, r, "add_mirror", app.MirrorRequest{Flake: name, URL: strings.TrimSpace(r.FormValue("url")), Username: strings.TrimSpace(r.FormValue("username")),
+			Token: strings.TrimSpace(r.FormValue("token")), Manual: r.FormValue("auto") == "", OwnLogin: r.FormValue("own_login") != ""})
+		if err != nil {
+			return err
+		}
+		if m.PublicKey != "" {
+			say(w, "warn", "Added the mirror. Add this key to the repository as a deploy key with write access:\n\n`%s`", m.PublicKey)
+		} else {
+			say(w, "success", "Added the mirror %s.", m.URL)
+		}
+		return leave(w, r, base+"/settings#mirrors")
+	case "mirror-push":
+		return job(run[*app.JobView](s, r, "push_mirror", app.PushRequest{Flake: name, ID: id, Force: r.FormValue("force") != ""}))
+	case "mirror-remove":
+		if _, err := run[app.Done](s, r, "remove_mirror", app.MirrorRef{Flake: name, ID: id}); err != nil {
+			return err
+		}
+		say(w, "success", "Removed the mirror. The repository itself is untouched.")
+		return leave(w, r, base+"/settings#mirrors")
+	case "delete":
+		_, short, _ := strings.Cut(name, "/")
+		if r.FormValue("confirm") != short {
+			return &app.Problem{Code: app.Invalid, Message: "type " + short + " to confirm that the flake will be deleted"}
+		}
+		if _, err := run[app.Done](s, r, "delete_flake", app.FlakeRef{Flake: name}); err != nil {
+			return err
+		}
+		say(w, "success", "Deleted %s.", name)
+		return leave(w, r, "/")
+	case "general":
+		p := map[string]any{"description": strings.TrimSpace(r.FormValue("description")), "channel": r.FormValue("channel"), "allow_unfree": r.FormValue("allow_unfree") != "",
+			"systems": append([]string{}, r.Form["system"]...), "tags": append([]string{}, r.Form["tag"]...), "insecure_packages": append([]string{}, lines(r.FormValue("insecure"))...)}
+		to := base
+		if n := strings.TrimSpace(r.FormValue("name")); n != "" {
+			p["name"] = n
+			owner, _, _ := strings.Cut(name, "/")
+			to = "/" + owner + "/" + n
+		}
+		return edit(to+"/settings", model.Change{Do: "patch_flake", Patch: patch(p)})
+	case "readme":
+		text := strings.ReplaceAll(r.FormValue("readme"), "\r\n", "\n")
+		if strings.TrimSpace(text) == "" {
+			return edit(base, model.Change{Do: "patch_flake", Patch: patch(map[string]any{"readme": nil})})
+		}
+		return edit(base, model.Change{Do: "patch_flake", Patch: patch(map[string]any{"readme": text})})
+	case "json":
+		var doc map[string]json.RawMessage
+		if err := decode(r.FormValue("json"), &doc); err != nil {
+			return err
+		}
+		return s.replace(w, r, doc)
+	case "input":
+		return edit(base+"/settings#inputs", model.Change{Do: "add_input", Name: strings.TrimSpace(r.FormValue("name")), URL: strings.TrimSpace(r.FormValue("url")), Follows: lines(r.FormValue("follows"))})
+	case "input-remove":
+		return edit(base+"/settings#inputs", model.Change{Do: "remove_input", Name: r.FormValue("name")})
+	case "file":
+		return edit(base+"/settings#files", model.Change{Do: "write_file", Unit: "flake", Path: strings.TrimSpace(r.FormValue("path")), Content: strings.ReplaceAll(r.FormValue("content"), "\r\n", "\n"), Executable: r.FormValue("executable") != ""})
+	case "file-remove":
+		return edit(base+"/settings#files", model.Change{Do: "delete_file", Unit: "flake", Path: r.FormValue("path")})
+	case "unit":
+		u := model.NewUnit(model.Kind(r.FormValue("kind")), strings.TrimSpace(r.FormValue("name")), model.Kind(r.FormValue("target")))
+		return edit(base+"/"+u.Ref(), model.Change{Do: "add_unit", New: u})
+	case "unit-remove":
+		return edit(base, model.Change{Do: "remove_unit", Unit: r.FormValue("unit")})
+	default:
+		return &app.Problem{Code: app.NotFound, Message: "there is no action " + what}
+	}
+}
+
+// replace puts a document in the place of the whole flake.
+func (s *Server) replace(w http.ResponseWriter, r *http.Request, doc map[string]json.RawMessage) error {
+	f, err := run[*app.FlakeView](s, r, "get_flake", app.FlakeRef{Flake: ref(r)})
+	if err != nil {
+		return err
+	}
+	var units []*model.Unit
+	if err := decode(string(or(doc["units"], "[]")), &units); err != nil {
+		return err
+	}
+	var changes []model.Change
+	for _, u := range f.Doc.Units {
+		changes = append(changes, model.Change{Do: "remove_unit", Unit: u.Ref()})
+	}
+	delete(doc, "units")
+	// Fields that are missing in the document are removed.
+	now, _ := json.Marshal(f.Doc)
+	var old map[string]json.RawMessage
+	json.Unmarshal(now, &old)
+	for k := range old {
+		if _, ok := doc[k]; !ok && k != "units" && k != "name" {
+			doc[k] = json.RawMessage("null")
+		}
+	}
+	changes = append(changes, model.Change{Do: "patch_flake", Patch: patch(doc)})
+	for _, u := range units {
+		changes = append(changes, model.Change{Do: "add_unit", New: u})
+	}
+	res, err := run[*app.EditResult](s, r, "edit_flake", app.EditRequest{Flake: ref(r), Changes: changes, Rev: number(r, "rev")})
+	if err != nil {
+		return err
+	}
+	res.Done = []string{"Replaced the document of the flake."}
+	sayResult(w, res)
+	return leave(w, r, "/"+res.Flake)
+}
+
+func or(v json.RawMessage, otherwise string) json.RawMessage {
+	if len(v) == 0 {
+		return json.RawMessage(otherwise)
+	}
+	return v
+}
+
+// extends lists the wizards that can add to a unit.
+func extends(flake string, u *model.Unit) []cards {
+	return wizards("?"+url.Values{"flake": {flake}, "unit": {u.Ref()}}.Encode(), func(w *wizard.Wizard) bool { return w.Extends && w.Kind == u.Kind })
+}

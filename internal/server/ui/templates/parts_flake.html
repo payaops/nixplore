@@ -1,0 +1,24 @@
+{{/* flake-head: title and tabs. Gets a flakePage. */}}
+{{define "flake-head"}}
+<div class="title">{{icon "repo" "muted"}}<h1>{{if ne .Base (print "/" .Ref)}}<a href="{{.Base}}">{{.Ref}}</a>{{else}}<span class="muted">{{.Owner}} /</span> <a href="{{.Base}}">{{.Doc.Name}}</a>{{end}}</h1>{{template "visibility" .Visibility}}
+  <span class="end row wrap">
+    {{if and .LoggedIn (not .Editable)}}<details class="dropdown"><summary class="btn sm">{{icon "repo-forked"}} Copy</summary><form class="drop pad stack-sm" method="post" action="{{.Base}}/do/fork"><p class="muted small">Makes your own copy that you can change.</p><div class="row"><input class="grow" name="name" value="{{.Doc.Name}}" aria-label="Name of the copy" autocapitalize="none" required><button class="btn primary">Copy</button></div></form></details>{{end}}
+    {{if .Releases}}<details class="dropdown"><summary class="btn sm">{{icon "code"}} Use</summary><div class="drop pad stack-sm wide-drop">
+      <p class="strong">As an input of another flake</p>{{template "cmd" (print "inputs." .Doc.Name ".url = \"" .Access.Flake "\";")}}
+      <p class="strong">With git</p>{{template "cmd" (print "git clone " .Access.Git)}}
+      <p class="row"><a class="btn sm" href="{{.Base}}/archive/{{.LatestTag}}.tar.gz" hx-boost="false">{{icon "download"}} tar.gz</a><a class="btn sm" href="{{.Base}}/archive/{{.LatestTag}}.zip" hx-boost="false">{{icon "download"}} zip</a></p>
+      {{with .Access.Note}}<p class="muted small">{{.}}</p>{{end}}</div></details>{{end}}
+    {{if .Editable}}{{if or .Unsaved (not .Releases)}}<a class="btn sm primary" href="{{.Base}}/releases#new">{{icon "tag"}} Release</a>{{end}}{{end}}
+  </span></div>
+<nav class="tabs" aria-label="Flake">
+  <a href="{{.Base}}"{{if eq .Tab "overview"}} aria-current="page"{{end}}>{{icon "book"}} Overview</a>
+  <a href="{{.Base}}/code"{{if eq .Tab "code"}} aria-current="page"{{end}}>{{icon "code"}} Code</a>
+  {{if .Editable}}<a href="{{.Base}}/checks"{{if eq .Tab "checks"}} aria-current="page"{{end}}>{{icon "checklist"}} Checks{{if .Errors}} <span class="counter bad">{{.Errors}}</span>{{else if .Warnings}} <span class="counter">{{.Warnings}}</span>{{end}}</a>{{end}}
+  <a href="{{.Base}}/releases"{{if eq .Tab "releases"}} aria-current="page"{{end}}>{{icon "tag"}} Releases{{if .Releases}} <span class="counter">{{.Releases}}</span>{{end}}</a>
+  <a href="{{.Base}}/deploy"{{if eq .Tab "deploy"}} aria-current="page"{{end}}>{{icon "rocket"}} Deploy</a>
+  {{if .Editable}}<a href="{{.Base}}/history"{{if eq .Tab "history"}} aria-current="page"{{end}}>{{icon "history"}} History</a>
+  <a href="{{.Base}}/settings"{{if eq .Tab "settings"}} aria-current="page"{{end}}>{{icon "gear"}} Settings</a>{{end}}
+</nav>{{end}}
+
+{{/* diff: colored lines */}}
+{{define "diff"}}<div class="diff">{{range .}}<div class="{{.Kind}}">{{if eq .Kind "file"}}{{icon "file-code"}} {{end}}{{.Text}}</div>{{end}}</div>{{end}}

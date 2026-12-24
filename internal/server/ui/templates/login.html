@@ -1,0 +1,19 @@
+{{define "main"}}<div class="stack">
+  <h1 class="center">Log in to nixplore</h1>
+  {{if .Accounts}}
+  {{with .Data.Error}}<div class="flash error" role="alert">{{icon "alert"}}<p class="grow">{{upper .}}</p></div>{{end}}
+  <form class="box box-body" method="post" action="/login" hx-boost="false">
+    <input type="hidden" name="next" value="{{.Data.Next}}">
+    <div class="field"><label for="name">Name</label><input class="block" id="name" name="name" value="{{.Data.Name}}" autocomplete="username" autocapitalize="none" required autofocus></div>
+    <div class="field"><label for="password">Password</label><input class="block" id="password" type="password" name="password" autocomplete="current-password" required></div>
+    <button class="btn primary block">Log in</button>
+  </form>
+  <p class="muted small center">Accounts are created by the administrator of this server.</p>
+  {{else}}
+  <div class="box box-body">
+    <p>This server belongs to one person and has no passwords. To log in on the computer it runs on, open a terminal and enter:</p>
+    {{template "cmd" "nixplore open"}}
+    <p class="muted small mt">It opens this page with a key that proves that you may read the data of nixplore. To let several people in, start the server with <code>nixplore serve --accounts</code>.</p>
+  </div>
+  {{end}}
+</div>{{end}}

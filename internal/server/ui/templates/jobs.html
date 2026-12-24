@@ -1,0 +1,3 @@
+{{define "main"}}<div class="title"><h1>Jobs</h1>{{with .Data.Flake}}<span class="muted">of <a href="/{{.}}">{{.}}</a></span><a class="btn sm end" href="/jobs">Show all</a>{{end}}</div>
+{{if .Data.Jobs}}<div class="box">{{range .Data.Jobs}}{{template "job-row" .}}{{end}}</div>
+{{else}}{{template "blank" dict "icon" "pulse" "title" "Nothing has run yet" "text" "Checks, builds, releases and deployments show up here."}}{{end}}{{end}}

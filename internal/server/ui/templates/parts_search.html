@@ -1,0 +1,12 @@
+{{define "search-tabs"}}<nav class="tabs" aria-label="What to search">
+  <a href="/packages{{query "q" .Q "release" .Release}}"{{if eq .Now "packages"}} aria-current="page"{{end}}>{{icon "package"}} Packages</a>
+  {{range .Sources}}<a href="/options{{query "source" . "q" $.Q "release" $.Release}}"{{if eq $.Now .}} aria-current="page"{{end}}>{{icon (iconOf .)}} {{sourceTitle .}} options</a>{{end}}
+</nav>{{end}}
+
+{{/* add-to: What, Name, Targets, Label */}}
+{{define "add-to"}}{{if .Targets}}<form method="post" action="/add" class="row wrap"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="name" value="{{.Name}}">
+  <select name="to" aria-label="Where to add it" class="grow">{{range .Targets}}<option value="{{.Flake}} {{.Unit}}">{{flakeName .Flake}} · {{.Unit}}</option>{{end}}</select><button class="btn primary">{{icon "plus"}} {{.Label}}</button></form>
+{{else}}<p class="muted">You have nothing yet that this could be added to. <a href="/new">Make something first</a>.</p>{{end}}{{end}}
+
+{{define "option-row"}}<a class="box-row link plain top" href="/options/{{.O.Source}}/{{.O.Path}}{{query "release" .Release}}">
+  <div class="grow"><div class="mono strong break">{{.O.Path}}</div><div class="muted">{{cut 180 (one .O.Description)}}</div></div><span class="muted small mono hide-small option-type">{{cut 40 .O.Type}}</span></a>{{end}}

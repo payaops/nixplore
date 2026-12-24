@@ -1,0 +1,17 @@
+{{define "main"}}<h1>Flakes</h1>
+<p class="lead">Building blocks from other projects, and flakes that people published on this server.</p>
+<div class="cols menu">
+<aside><ul class="menu-list across"><li><a href="/flakes{{query "q" .Data.Filter}}"{{if not .Data.Category}} aria-current="true"{{end}}>All</a></li>
+  {{range .Data.Categories}}<li><a href="/flakes{{query "category" . "q" $.Data.Filter}}"{{if eq . $.Data.Category}} aria-current="true"{{end}}>{{upper .}}</a></li>{{end}}</ul></aside>
+<section class="stack">
+  <form class="row" action="/flakes"><input type="hidden" name="category" value="{{.Data.Category}}"><input class="grow" type="search" name="q" value="{{.Data.Filter}}" placeholder="Search flakes" aria-label="Search flakes"><button class="btn">Search</button></form>
+  {{if .Data.R.Published}}<div class="box"><div class="box-head"><h2>Published on this server</h2></div>{{range .Data.R.Published}}{{template "flake-row" .}}{{end}}</div>{{end}}
+  {{if .Data.R.Known}}<div class="box"><div class="box-head"><h2>Well-known projects</h2></div>
+  {{range .Data.R.Known}}<div class="box-row top">{{icon "repo" "muted"}}<div class="grow">
+    <div class="row wrap"><a class="strong" href="{{.Homepage}}" rel="noopener noreferrer" target="_blank">{{.Title}}</a><a class="topic" href="/flakes?category={{.Category}}">{{.Category}}</a></div>
+    <div class="muted">{{.Summary}}</div><div class="mono small muted break">{{.URL}}</div>
+    {{if .Modules}}<div class="row wrap small mt-sm">{{range $kind, $module := .Modules}}<span class="label">{{icon (iconOf $kind)}} {{sourceTitle $kind}} module</span>{{end}}{{if .Overlay}}<span class="label">{{icon "stack"}} overlay</span>{{end}}{{if .Package}}<span class="label">{{icon "package"}} package</span>{{end}}</div>{{end}}</div>
+    {{if $.Data.Mine}}<details class="dropdown"><summary class="btn sm">{{icon "plus"}} Add</summary><form class="drop pad stack-sm" method="post" action="/add"><input type="hidden" name="what" value="input"><input type="hidden" name="name" value="{{.Name}}">
+      <p class="muted small">Adds it as an input. Its modules can then be imported on the page of a unit.</p><div class="row"><select class="grow" name="to" aria-label="Flake">{{range $.Data.Mine}}<option value="{{.Flake}}">{{flakeName .Flake}}</option>{{end}}</select><button class="btn primary">Add</button></div></form></details>{{end}}</div>{{end}}</div>
+  {{else if not .Data.R.Published}}{{template "blank" dict "icon" "repo" "title" "No flake matches" "text" "Try other words or another category."}}{{end}}
+</section></div>{{end}}

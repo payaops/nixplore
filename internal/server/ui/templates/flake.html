@@ -1,0 +1,30 @@
+{{define "main"}}{{$f := .Data.F}}{{template "flake-head" $f}}
+<div class="cols side">
+<div class="stack">
+  {{if and $f.Editable $f.Unsaved}}<div class="flash">{{icon "info"}}<div class="grow">You changed this flake since {{$f.LatestTag}}. Others and your machines see the changes after the next <a href="{{$f.Base}}/releases#new">release</a>.</div></div>{{end}}
+  <div class="box">
+    <div class="box-head"><h2 class="grow">{{plural (len $f.Units) "unit" "units"}}</h2>
+      {{if $f.Editable}}<details class="dropdown"><summary class="btn sm">{{icon "plus"}} Add with a wizard</summary><div class="drop tall">{{range .Data.Groups}}<div class="menu-title">{{.Title}}</div>{{range .Cards}}<a href="/wizards/{{.ID}}{{.Query}}">{{icon .Icon}} {{.Title}}</a>{{end}}{{end}}</div></details>
+      <button class="btn sm" type="button" data-open="new-unit">{{icon "plus"}} Add empty</button>{{end}}</div>
+    {{range $f.Units}}<div class="box-row"><span class="muted">{{icon (iconOf .Ref)}}</span><div class="grow"><div class="row wrap"><a class="strong" href="{{$f.Base}}/{{.Ref}}">{{base .Ref}}</a><span class="muted small">{{.Title}}{{with .System}} · {{.}}{{end}}</span></div>
+      {{with $f.Describe .Ref}}<div class="muted">{{.}}</div>{{end}}</div>
+      {{$n := len ($f.Of .Ref)}}{{if $n}}<a class="counter" href="{{$f.Base}}/{{.Ref}}#problems" title="Findings">{{$n}}</a>{{end}}
+      <a class="btn sm" href="{{$f.Base}}/deploy/{{.Ref}}">Use it</a></div>
+    {{else}}<div class="blank">{{icon "stack" "big"}}<h3>Nothing in here yet</h3><p class="muted">Add a system, a home, a shell or a package.</p></div>{{end}}
+  </div>
+  <div class="box" id="readme"><div class="box-head">{{icon "book" "muted"}}<h2 class="grow">README.md</h2>{{if $f.Editable}}<button class="btn sm quiet" type="button" data-open="edit-readme">{{icon "pencil"}} Edit</button>{{end}}</div><div class="box-body markdown">{{readme $f.Base .Data.Readme}}</div></div>
+</div>
+<aside class="stack">
+  <div><h3 class="mb-sm">About</h3><p>{{with $f.Doc.Description}}{{.}}{{else}}<span class="muted">No description.</span>{{end}}</p>
+    {{if $f.Doc.Tags}}<p class="row wrap">{{range $f.Doc.Tags}}<a class="topic" href="/flakes?category={{.}}">{{.}}</a>{{end}}</p>{{end}}
+    <dl class="facts"><dt>Packages</dt><dd>{{$f.Doc.Channel}}</dd>{{with $f.LatestTag}}<dt>Release</dt><dd><a href="{{$f.Base}}/releases">{{.}}</a></dd>{{end}}<dt>Changed</dt><dd>{{ago $f.Updated}}</dd>{{with $f.ForkedFrom}}<dt>Copied from</dt><dd><a href="/{{.}}">{{.}}</a></dd>{{end}}</dl></div>
+  {{if $f.Inputs}}<div><h3 class="mb-sm">Inputs</h3>{{range $f.Inputs}}<div class="mb-sm"><b>{{.Name}}</b><div class="small muted mono break">{{.Locked}}</div></div>{{end}}</div>{{end}}
+</aside></div>
+{{if $f.Editable}}
+<dialog id="new-unit" aria-label="Add an empty unit"><form method="post" action="{{$f.Base}}/do/unit"><div class="box-head"><h2 class="grow">Add an empty unit</h2><button type="button" class="btn quiet icon-only sm" data-close aria-label="Close">{{icon "x"}}</button></div><div class="box-body">
+  <div class="field"><label for="unit-kind">Kind</label><select class="block" id="unit-kind" name="kind">{{range .Data.Kinds}}<option value="{{.}}">{{.Title}}</option>{{end}}</select></div>
+  <div class="field"><label for="unit-name" class="required">Name</label><input class="block" id="unit-name" name="name" autocapitalize="none" required><div class="hint">The host name of a system, the user name of a home, otherwise what you like.</div></div>
+  <div class="field"><label for="unit-target">For a module: what it is for</label><select class="block" id="unit-target" name="target"><option value="nixos">NixOS</option><option value="home">Home Manager</option><option value="darwin">nix-darwin</option><option value="system-manager">system-manager</option></select></div>
+  <button class="btn primary">Add</button></div></form></dialog>
+<dialog id="edit-readme" aria-label="Edit the README"><form method="post" action="{{$f.Base}}/do/readme"><div class="box-head"><h2 class="grow">README.md</h2><button type="button" class="btn quiet icon-only sm" data-close aria-label="Close">{{icon "x"}}</button></div><div class="box-body">
+  <textarea class="code" name="readme" rows="18" aria-label="Text">{{.Data.Readme}}</textarea><p class="muted small mt-sm">Markdown. Leave it empty to go back to the text that nixplore writes.</p><button class="btn primary mt-sm">Save</button></div></form></dialog>{{end}}{{end}}

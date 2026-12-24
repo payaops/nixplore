@@ -1,0 +1,64 @@
+{{define "wizard"}}<div id="wizard">{{if .Done}}{{template "wizard-done" .}}{{else}}
+<div class="title"><h1 class="row">{{icon .Icon "big"}} {{.Title}}</h1>{{if .D.Unit}}<span class="muted">added to <a href="/{{.D.Flake}}/{{.D.Unit}}">{{flakeName .D.Flake}} · {{.D.Unit}}</a></span>{{end}}</div>
+<form id="wizard-form" class="cols three" method="post" action="/wizards/{{.ID}}" hx-post="/wizards/{{.ID}}" hx-target="#wizard" hx-swap="outerHTML show:none" hx-trigger="submit, change delay:30ms" hx-sync="this:replace" autocomplete="off" novalidate>
+  <button name="go" value="{{if .Review}}finish{{else}}next{{end}}" hidden tabindex="-1" aria-hidden="true"></button>
+  <input type="hidden" name="d" value="{{.D.ID}}"><input type="hidden" name="state" value="{{.State}}"><input type="hidden" name="shown" value="{{.Shown}}">
+  <nav class="sticky" aria-label="Steps"><ol class="stepper">
+    {{range .Steps}}<li class="{{.State}}"><button name="go" value="step:{{.ID}}"{{if eq .State "now"}} aria-current="step"{{end}}><span class="n">{{if eq .State "past"}}{{icon "check"}}{{else if eq .State "bad"}}!{{else}}{{.N}}{{end}}</span>{{.Title}}</button></li>{{end}}
+  </ol></nav>
+  <section>{{if .Review}}{{template "wizard-review" .}}{{else}}
+    <h2>{{.Step.Title}}</h2>{{with .Step.Help}}<div class="muted markdown">{{md .}}</div>{{end}}
+    {{range .D.Notes}}<div class="flash mt-sm">{{icon "info"}}<div class="grow markdown">{{md .}}</div></div>{{end}}
+    <div class="mt">{{range .Fields}}{{template "wizard-field" .}}{{end}}</div>
+    <div class="row wrap mt">{{if not .First}}<button class="btn" name="go" value="back">Back</button>{{end}}<button class="btn primary" name="go" value="next">Continue</button>
+      {{if or .Hidden .D.Advanced}}<button class="btn link end" name="go" value="advanced">{{if .D.Advanced}}Hide advanced questions{{else}}Show advanced questions{{end}}</button>{{end}}</div>
+  {{end}}</section>
+  <aside class="sticky">{{template "wizard-preview" .}}</aside>
+</form>{{end}}</div>{{end}}
+
+{{define "wizard-field"}}{{$f := .}}
+{{if eq (print .Type) "bool"}}<div class="field"><label class="choice wide"><input type="checkbox" id="a-{{.ID}}" name="{{.Name}}" value="true"{{if .Value}} checked{{end}}><span class="grow"><b>{{.Label}}</b>{{with .Help}}<small>{{.}}</small>{{end}}</span></label>{{template "field-problem" .}}</div>
+{{else if or (eq (print .Type) "select") (eq (print .Type) "multi")}}<fieldset class="field{{if .Compact}} compact{{end}}"><legend{{if .Required}} class="required"{{end}}>{{.Label}}</legend>{{with .Help}}<div class="hint mb-sm">{{.}}</div>{{end}}{{template "field-problem" .}}
+  {{range .Groups}}{{with .Title}}<div class="choice-group">{{.}}</div>{{end}}<div class="choices">{{range .Choices}}<label class="choice"><input type="{{if eq (print $f.Type) "multi"}}checkbox{{else}}radio{{end}}" id="a-{{$f.ID}}-{{.Value}}" name="{{$f.Name}}" value="{{.Value}}"{{if $f.Has .Value}} checked{{end}}><span class="grow"><b>{{.Label}}</b>{{with .Help}}<small>{{.}}</small>{{end}}</span>{{with .Icon}}<span class="muted">{{icon .}}</span>{{end}}</label>{{end}}</div>{{end}}</fieldset>
+{{else if eq (print .Type) "packages"}}<div class="field"><label for="q-{{.ID}}">{{.Label}}</label>{{with .Help}}<div class="hint mb-sm">{{.}}</div>{{end}}{{template "picker" dict "ID" .ID "Name" .Name "Values" .Values "Release" .Release}}{{template "field-problem" .}}</div>
+{{else}}<div class="field"><label for="a-{{.ID}}"{{if .Required}} class="required"{{end}}>{{.Label}}</label>
+  {{if .Items}}<select class="block" id="a-{{.ID}}" name="{{.Name}}">{{if not .Required}}<option value=""></option>{{end}}{{range .Items}}<option value="{{.Value}}"{{if eq .Value $f.Value}} selected{{end}}>{{with .Label}}{{.}}{{else}}{{.Value}}{{end}}</option>{{end}}</select>
+  {{else if eq (print .Type) "password"}}<div class="row"><input class="block{{if .Problem}} bad{{end}}" type="password" id="a-{{.ID}}" name="{{.Name}}" placeholder="{{if .Set}}A password is set. Type to change it{{else}}{{.Placeholder}}{{end}}" autocomplete="new-password" data-keep>{{if and .Set (not .Required)}}<label class="check nowrap"><input type="checkbox" name="clear.{{.ID}}" value="1"><span>None</span></label>{{end}}</div>
+  {{else if or (eq (print .Type) "textarea") (eq (print .Type) "lines")}}<textarea class="code{{if .Problem}} bad{{end}}" id="a-{{.ID}}" name="{{.Name}}" rows="{{if eq (print .Type) "lines"}}3{{else}}10{{end}}" placeholder="{{.Placeholder}}" spellcheck="false" data-keep>{{.Value}}</textarea>
+  {{else if eq (print .Type) "number"}}<input type="number" min="0" id="a-{{.ID}}" name="{{.Name}}" value="{{.Value}}" placeholder="{{.Placeholder}}" data-keep>
+  {{else if eq (print .Type) "hardware"}}<div class="picker"><input class="block" type="search" id="a-{{.ID}}" name="{{.Name}}" value="{{.Value}}" placeholder="{{.Placeholder}}" hx-get="/ui/hardware" hx-trigger="input changed delay:250ms" hx-target="next .results" hx-swap="innerHTML" hx-vals='{"list":"a-{{.ID}}"}' hx-params="q,list" data-query="q" data-keep><div class="results"></div></div>
+  {{else}}<input class="block{{if .Problem}} bad{{end}}" id="a-{{.ID}}" name="{{.Name}}" value="{{.Value}}" placeholder="{{.Placeholder}}"{{if .Suggest}} list="l-{{.ID}}"{{end}} autocapitalize="none" spellcheck="false" data-keep>{{if .Suggest}}<datalist id="l-{{.ID}}">{{range .Suggest}}<option value="{{.Value}}">{{.Label}}</option>{{end}}</datalist>{{end}}{{end}}
+  {{template "field-problem" .}}{{with .Help}}<div class="hint">{{.}}</div>{{end}}</div>{{end}}{{end}}
+
+{{define "field-problem"}}{{with .Problem}}<div class="problem">{{upper .}}</div>{{end}}{{end}}
+
+{{/* picker: a list of packages with a search field. ID, Name, Values, Release */}}
+{{define "picker"}}<div class="picker"><div class="chips" id="chips-{{.ID}}" data-name="{{.Name}}">{{range .Values}}<span class="chip"><span>{{.}}</span><input type="hidden" name="{{$.Name}}" value="{{.}}"><button type="button" aria-label="Remove {{.}}">{{icon "x"}}</button></span>{{end}}</div>
+  <input class="block" type="search" id="q-{{.ID}}" placeholder="Search nixpkgs" autocomplete="off" hx-get="/ui/packages" hx-trigger="input changed delay:200ms" hx-target="next .results" hx-swap="innerHTML" hx-vals='{"list":"chips-{{.ID}}","release":"{{.Release}}"}' hx-params="q,list,release" data-query="q"><div class="results"></div></div>{{end}}
+
+{{define "wizard-preview"}}{{with .Preview}}
+  {{range .Findings}}<div class="flash {{if eq (print .Severity) "info"}}{{else}}warn{{end}}">{{if eq (print .Severity) "info"}}{{icon "info"}}{{else}}{{icon "alert"}}{{end}}<div class="grow markdown small">{{md .Message}}</div></div>{{end}}
+  {{if .Files}}<div class="code-box{{if .Findings}} mt{{end}}"><div class="file-tabs" role="tablist">{{$now := .File.Path}}{{$first := (index .Files 0).Path}}{{range .Files}}<label class="file-tab"><input type="radio" name="file" value="{{.Path}}"{{if eq .Path $now}} checked{{end}}><span title="{{.Path}}">{{tab $first .Path}}</span></label>{{end}}</div>
+    <pre class="chroma">{{highlight .File.Path .File.Content}}</pre></div>{{end}}
+  {{with .Note}}<p class="muted small mt-sm">{{.}}</p>{{end}}{{end}}{{end}}
+
+{{define "wizard-review"}}
+  <h2>Review</h2>
+  {{if .Failed}}<div class="flash error mt">{{icon "alert"}}<div class="grow"><p class="strong">Some answers are missing or wrong.</p><p>The steps with an exclamation mark need your attention.</p></div></div>{{end}}
+  {{if not .D.Unit}}<div class="box mt"><div class="box-head"><h3>Where should it go?</h3></div><div class="box-body">
+    <label class="choice wide mb-sm"><input type="radio" id="target-new" name="target" value="new"{{if .D.New}} checked{{end}}><span class="grow"><b>A new flake</b><small>A flake is a folder with Nix code that belongs together, such as all of your machines.</small></span></label>
+    {{if .Flakes}}<label class="choice wide"><input type="radio" id="target-old" name="target" value="old"{{if not .D.New}} checked{{end}}><span class="grow"><b>One of my flakes</b><small>It becomes one more unit next to the others.</small></span></label>{{end}}
+    {{if .D.New}}<div class="cols half mt"><div class="field"><label for="flake-name" class="required">Name of the flake</label><input class="block" id="flake-name" name="name" value="{{.D.Name}}" autocapitalize="none" spellcheck="false" data-keep></div>
+      <div class="field"><label for="flake-channel">Packages from</label><select class="block" id="flake-channel" name="channel">{{range .Channels}}<option value="{{.Name}}"{{if eq .Name $.D.Channel}} selected{{end}}>{{.Title}}</option>{{end}}</select></div></div>
+    {{else}}<div class="field mt"><label for="flake-old">Flake</label><select class="block" id="flake-old" name="flake">{{range .Flakes}}<option value="{{.Flake}}"{{if eq .Flake $.D.Flake}} selected{{end}}>{{.Flake}}</option>{{end}}</select></div>{{end}}
+  </div></div>{{end}}
+  <div class="box mt"><div class="box-head"><h3>Your answers</h3></div><dl class="facts box-body">{{range .Summary}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}</dl></div>
+  <div class="row mt"><button class="btn" name="go" value="back">Back</button><button class="btn primary" name="go" value="finish">{{if .D.Unit}}Add it to {{.D.Unit}}{{else}}Create it{{end}}</button></div>{{end}}
+
+{{define "wizard-done"}}{{$r := .Done}}<div class="done-page stack">
+  <div class="hero small-hero">{{icon "check-circle-fill" "success" "huge"}}<h1>{{if .D.Unit}}Added to {{$r.Unit}}{{else}}{{.Title}} is configured{{end}}</h1><p class="lead">The code is in <a href="/{{$r.Flake}}">{{$r.Flake}}</a>. Nothing is installed yet.</p>
+    <p class="row wrap center-row"><a class="btn primary" href="/{{$r.Flake}}/{{$r.Unit}}">{{icon "sliders"}} Look at it and change details</a><a class="btn" href="/{{$r.Flake}}/checks">{{icon "checklist"}} Check it</a><a class="btn" href="/{{$r.Flake}}/deploy/{{$r.Unit}}">{{icon "rocket"}} Try or install it</a></p></div>
+  {{if $r.New}}<div class="box"><div class="box-head"><h2>Worth a look</h2></div>{{template "findings" dict "Base" (print "/" $r.Flake) "Findings" $r.New "Editable" true "Unit" $r.Unit "Back" (print "/" $r.Flake "/" $r.Unit)}}</div>{{end}}
+  {{if $r.Next}}<div class="box"><div class="box-head"><h2>What to do next</h2></div><div class="box-body markdown"><ul>{{range $r.Next}}<li>{{md .}}</li>{{end}}</ul></div></div>{{end}}
+  {{if $r.Notes}}<div class="box"><div class="box-head"><h2>Notes</h2></div><div class="box-body markdown"><ul>{{range $r.Notes}}<li>{{md .}}</li>{{end}}</ul></div></div>{{end}}
+</div>{{end}}

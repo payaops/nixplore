@@ -1,0 +1,369 @@
+package cli
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/spf13/cobra"
+
+	"nixplore/internal/agent"
+	"nixplore/internal/app"
+	"nixplore/internal/deploy"
+	"nixplore/internal/server"
+	"nixplore/internal/store"
+)
+
+// extras adds the commands that are not operations.
+func (c *cli) extras(root *cobra.Command) {
+	const group = "Server"
+
+	var cfg server.Config
+	var opts serveOptions
+	serve := c.command(root, command{use: "serve", short: "Start the web server", group: group, min: 0, max: 0,
+		long: "Starts the web pages, the REST API, the MCP endpoint and the git server.\n\n" +
+			"Without --accounts everything belongs to you, and only you can log in, from this computer. With --listen 0.0.0.0:7474 other machines in the " +
+			"network reach your published flakes and the install links, but nothing else.\n\n" +
+			"With --accounts people log in with a name and a password. Put a web server with a certificate in front of it when it can be reached from the internet.",
+		run: func(cmd *cobra.Command, args []string) error { return c.serve(cmd.Context(), cfg, opts) }})
+	serve.Example = `  nixplore serve
+  nixplore serve --listen 0.0.0.0:7474
+  nixplore serve --accounts --url https://nix.example.org`
+	f := serve.Flags()
+	f.StringVar(&cfg.Listen, "listen", "127.0.0.1:7474", "address and port to listen on")
+	f.StringVar(&cfg.URL, "url", "", "public address, when it is different; used in links")
+	f.BoolVar(&opts.accounts, "accounts", false, "people log in with a name and a password")
+	f.StringVar(&opts.admin, "admin", "", "with --accounts: create this administrator when the account does not exist")
+	f.StringVar(&opts.passwordFile, "admin-password-file", "", "file with the password for --admin")
+	f.IntVar(&opts.jobs, "jobs", 0, "number of builds and other jobs at the same time, 2 by default")
+	f.BoolVar(&cfg.NoSync, "no-sync", false, "do not refresh the search index every week")
+	f.BoolVar(&opts.noOpen, "no-open", false, "do not open the browser")
+
+	c.command(root, command{use: "open", short: "Open nixplore in the browser", group: group, min: 0, max: 0,
+		long: "Opens the pages of a running \"nixplore serve\" in the browser and logs you in. The address is printed as well; do not give it to others.",
+		run: func(cmd *cobra.Command, args []string) error {
+			a, err := app.Open(app.Config{Dir: c.dir})
+			if err != nil {
+				return err
+			}
+			defer a.Close()
+			address, err := server.LoginURL(a, a.Local)
+			if err != nil {
+				return err
+			}
+			if c.json {
+				return c.print(map[string]string{"url": address})
+			}
+			c.printf("%s\n", address)
+			browse(address)
+			return nil
+		}})
+
+	c.command(root, command{use: "mcp", short: "Serve AI agents over standard input and output", group: group, min: 0, max: 0,
+		long: "Speaks the Model Context Protocol on standard input and output. Agents start this command themselves, for example:\n\n" +
+			"  claude mcp add nixplore -- nixplore mcp\n\nA running server offers the same tools at the address /mcp.",
+		run: func(cmd *cobra.Command, args []string) error { return c.mcp(cmd.Context()) }})
+
+	var user, name string
+	login := c.command(root, command{use: "login URL", short: "Use a nixplore server from the command line", group: group, min: 1, max: 1,
+		long: "Remembers a server and an access token for it, so that all commands work there. Enter your name and password, or use --server-token with a token " +
+			"from the settings of your account. Scripts can also give --user and send the password to standard input.",
+		run: func(cmd *cobra.Command, args []string) error { return c.login(cmd.Context(), args[0], user, name) }})
+	login.Flags().StringVar(&user, "user", "", "name of your account")
+	login.Flags().StringVar(&name, "name", "", "name for the access token, this computer by default")
+
+	c.command(root, command{use: "logout", short: "Go back to the files of this account", group: group, min: 0, max: 0,
+		long: "Forgets the server and deletes the access token that login created.",
+		run:  func(cmd *cobra.Command, args []string) error { return c.logout(cmd.Context()) }})
+
+	c.command(root, command{use: "api [OPERATION] [JSON]", short: "List the operations, or call one", group: group, min: 0, max: 2,
+		long: "Without arguments it lists all operations with the JSON schema of their input. With a name and a JSON object it performs the operation. " +
+			"The REST API and the MCP server use the same names and parameters.",
+		run: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				if c.json {
+					return c.print(server.Operations())
+				}
+				for _, g := range app.Groups {
+					c.section(g)
+					var rows [][]string
+					for _, o := range app.Ops() {
+						if o.Group == g {
+							rows = append(rows, []string{o.Name, o.Title})
+						}
+					}
+					c.table(rows, c.style.bold)
+				}
+				c.printf("\nSee the parameters with: nixplore api --json, or nixplore api NAME --help\n")
+				return nil
+			}
+			o := app.Lookup(args[0])
+			if o == nil {
+				return &app.Problem{Code: app.NotFound, Message: fmt.Sprintf("there is no operation %q, list them with: nixplore api", args[0])}
+			}
+			in := map[string]any{}
+			if len(args) == 2 {
+				if err := c.decode("JSON", args[1], &in); err != nil {
+					return err
+				}
+			}
+			c.json = true
+			return c.run(cmd.Context(), o, in)
+		}})
+
+	c.command(root, command{use: "guide", short: "Explain nixplore to agents and scripts", group: group, min: 0, max: 0,
+		run: func(cmd *cobra.Command, args []string) error {
+			fmt.Fprint(c.out, agent.Guide())
+			return nil
+		}})
+
+	c.command(root, command{use: "script", short: "Print the script that installs Nix and a configuration", group: group, min: 0, max: 0,
+		long: "Prints a shell script that installs Nix when it is missing, and then a configuration made with nixplore. It works on NixOS, in the NixOS live " +
+			"system, on other Linux distributions and on macOS:\n\n  nixplore script > install.sh\n  sh install.sh --help",
+		run: func(cmd *cobra.Command, args []string) error {
+			fmt.Fprint(c.out, deploy.Script(deploy.Settings{}))
+			return nil
+		}})
+
+	c.command(root, command{use: "version", short: "Show the version", group: group, min: 0, max: 0,
+		run: func(cmd *cobra.Command, args []string) error {
+			if c.json {
+				return c.print(map[string]string{"version": app.Version})
+			}
+			c.printf("nixplore %s\n", app.Version)
+			return nil
+		}})
+
+	completion := c.command(root, command{use: "completion SHELL", short: "Print the completions for bash, zsh or fish", group: group, min: 1, max: 1,
+		run: func(cmd *cobra.Command, args []string) error {
+			switch args[0] {
+			case "bash":
+				return root.GenBashCompletionV2(c.out, true)
+			case "zsh":
+				return root.GenZshCompletion(c.out)
+			case "fish":
+				return root.GenFishCompletion(c.out, true)
+			}
+			return &app.Problem{Code: app.Invalid, Message: "completions are available for bash, zsh and fish"}
+		}})
+	completion.ValidArgs = []string{"bash", "zsh", "fish"}
+}
+
+type serveOptions struct {
+	accounts, noOpen    bool
+	admin, passwordFile string
+	jobs                int
+}
+
+func (c *cli) serve(ctx context.Context, cfg server.Config, o serveOptions) error {
+	if c.server != "" {
+		return &app.Problem{Code: app.Invalid, Message: "--server is about using another server, leave it out"}
+	}
+	a, err := app.Open(app.Config{Dir: c.dir, URL: cfg.URL, Accounts: o.accounts, Parallel: o.jobs})
+	if err != nil {
+		return err
+	}
+	defer a.Close()
+	level := slog.LevelInfo
+	if c.verbose {
+		level = slog.LevelDebug
+	}
+	cfg.Log = slog.New(slog.NewTextHandler(c.err, &slog.HandlerOptions{Level: level}))
+	if !o.accounts {
+		if _, err := a.LocalActor(ctx); err != nil {
+			return err
+		}
+	} else if o.admin != "" {
+		if err := ensureAdmin(ctx, a, o.admin, o.passwordFile); err != nil {
+			return err
+		}
+	}
+	cfg.Ready = func(local, public string) {
+		if o.accounts {
+			fmt.Fprintf(c.err, "nixplore is running at %s\n", public)
+			if fresh, err := withoutAdmin(ctx, a); err == nil && fresh {
+				if k, err := server.Key(a); err == nil {
+					fmt.Fprintf(c.err, "Create the first account at %s/setup?key=%s\n", public, k)
+				}
+			}
+			return
+		}
+		// Only this computer can log in, whatever the address for others is.
+		link, err := server.LoginURL(a, local)
+		if err != nil {
+			fmt.Fprintln(c.err, err)
+			return
+		}
+		fmt.Fprintf(c.err, "nixplore is running. Open it with this link, it logs you in:\n\n  %s\n\n", link)
+		if local != public {
+			fmt.Fprintf(c.err, "Other machines reach install links and published flakes at %s\n", public)
+		}
+		fmt.Fprintln(c.err, "Stop it with Ctrl+C.")
+		if !o.noOpen && isTerminal(c.out) && os.Getenv("SSH_CONNECTION") == "" {
+			browse(link)
+		}
+	}
+	return server.Run(ctx, a, cfg)
+}
+
+// withoutAdmin reports whether nobody can log in as an administrator yet.
+func withoutAdmin(ctx context.Context, a *app.App) (bool, error) {
+	users, err := a.Store.Users(ctx)
+	return !slices.ContainsFunc(users, func(u *store.User) bool { return u.IsAdmin() && u.Password != "" }), err
+}
+
+// ensureAdmin creates the administrator of a server that is set up by a
+// configuration.
+func ensureAdmin(ctx context.Context, a *app.App, name, passwordFile string) error {
+	if _, err := a.Store.User(ctx, name); err == nil {
+		return nil
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	if passwordFile == "" {
+		return &app.Problem{Code: app.Invalid, Message: "--admin needs --admin-password-file"}
+	}
+	password, err := os.ReadFile(passwordFile)
+	if err != nil {
+		return err
+	}
+	_, err = a.CreateUser(ctx, app.UserRequest{Name: name, Role: store.Admin, Password: strings.TrimRight(string(password), "\r\n")})
+	return err
+}
+
+// browse opens an address in the browser, if there is one.
+func browse(address string) {
+	program := "xdg-open"
+	if runtime.GOOS == "darwin" {
+		program = "open"
+	} else if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+		return
+	}
+	cmd := exec.Command(program, address)
+	if cmd.Start() == nil {
+		go cmd.Wait()
+	}
+}
+
+func (c *cli) mcp(ctx context.Context) error {
+	if err := c.connect(ctx); err != nil {
+		return err
+	}
+	me, err := c.backend.call(ctx, app.Lookup("whoami"), nil)
+	if err != nil {
+		return err
+	}
+	who := app.Actor{User: me.(*app.Me).User, Scope: me.(*app.Me).Scope}
+	s := agent.New(agent.Tools(who), c.backend.call)
+	err = s.Run(ctx, &mcp.IOTransport{Reader: readCloser{c.reader}, Writer: writeCloser{c}})
+	if ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
+
+type readCloser struct{ *bufio.Reader }
+
+func (readCloser) Close() error { return nil }
+
+type writeCloser struct{ c *cli }
+
+func (w writeCloser) Write(p []byte) (int, error) { return w.c.out.Write(p) }
+func (w writeCloser) Close() error                { return nil }
+
+func (c *cli) login(ctx context.Context, address, user, name string) error {
+	base, err := serverAddress(address)
+	if err != nil {
+		return err
+	}
+	if name == "" {
+		name, _ = os.Hostname()
+	}
+	b := &remoteBackend{base: base, token: c.serverToken}
+	l := login{Server: base, Token: c.serverToken}
+	if b.token == "" {
+		b.token = os.Getenv("NIXPLORE_TOKEN")
+		l.Token = b.token
+	}
+	if b.token == "" {
+		password := ""
+		if c.person {
+			if user == "" {
+				if user, err = c.ask("User name:"); err != nil {
+					return err
+				}
+			}
+			if password, err = c.askSecret("Password:"); err != nil {
+				return err
+			}
+		} else if user != "" && !isTerminal(c.in) {
+			line, _ := c.reader.ReadString('\n')
+			password = strings.TrimRight(line, "\r\n")
+		}
+		if password == "" {
+			return &app.Problem{Code: app.Invalid, Message: "without a terminal, use --server-token or NIXPLORE_TOKEN, or --user NAME with the password on standard input"}
+		}
+		in, _ := json.Marshal(map[string]string{"name": user, "password": password, "client": name})
+		body, err := b.post(ctx, "/api/login", in)
+		if err != nil {
+			return err
+		}
+		var t app.NewToken
+		if err := json.Unmarshal(body, &t); err != nil {
+			return err
+		}
+		b.token, l.Token, l.ID = t.Secret, t.Secret, t.ID
+	}
+	me, err := b.call(ctx, app.Lookup("whoami"), nil)
+	if err != nil {
+		return err
+	}
+	file, err := loginFile()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return err
+	}
+	data, _ := json.MarshalIndent(l, "", "  ")
+	if err := os.WriteFile(file, append(data, '\n'), 0o600); err != nil {
+		return err
+	}
+	if c.json {
+		return c.print(me)
+	}
+	c.printf("Logged in to %s as %s. All commands use this server now.\n", base, me.(*app.Me).Name)
+	return nil
+}
+
+func (c *cli) logout(ctx context.Context) error {
+	l := readLogin()
+	if l.Server == "" {
+		return &app.Problem{Code: app.NotFound, Message: "you are not logged in to a server"}
+	}
+	if l.ID != 0 {
+		in, _ := json.Marshal(app.TokenRef{ID: l.ID})
+		b := &remoteBackend{base: l.Server, token: l.Token}
+		if _, err := b.call(ctx, app.Lookup("revoke_token"), in); err != nil {
+			fmt.Fprintf(c.err, "The access token could not be deleted on the server: %s\n", err)
+		}
+	}
+	file, err := loginFile()
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(file); err != nil {
+		return err
+	}
+	return c.print(app.Done{Done: "Logged out of " + l.Server + ". Commands work on the files of this account again."})
+}

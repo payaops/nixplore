@@ -1,0 +1,54 @@
+{{define "main"}}
+<div class="cols menu">
+<nav class="sticky" aria-label="Help"><ul class="menu-list across">
+  <li><a href="#start" hx-boost="false">{{icon "rocket"}} Getting started</a></li>
+  <li><a href="#words" hx-boost="false">{{icon "book"}} Words</a></li>
+  <li><a href="#check" hx-boost="false">{{icon "checklist"}} Checking</a></li>
+  <li><a href="#deploy" hx-boost="false">{{icon "server"}} Installing</a></li>
+  <li><a href="#share" hx-boost="false">{{icon "globe"}} Sharing</a></li>
+  <li><a href="#agents" hx-boost="false">{{icon "terminal"}} Agents and command line</a></li>
+  <li><a href="#api" hx-boost="false">{{icon "code"}} API</a></li>
+</ul></nav>
+<div class="markdown help">
+<h1 id="start">Getting started</h1>
+<ol>
+<li><b>Make something.</b> <a href="/new">Pick a wizard</a>, for example for a desktop, a server with a web application or a development shell. It creates a <em>flake</em> with a <em>unit</em> in it.</li>
+<li><b>Change it.</b> On the page of the unit you add packages, options and files. The code on the right changes with every step.</li>
+<li><b>Check it.</b> nixplore finds mistakes as you go. Validate, build and verify look deeper, up to starting the system in a virtual machine.</li>
+<li><b>Release it.</b> A release is the Nix code together with a lock file that pins every input. It never changes, so you can always go back to it.</li>
+<li><b>Use it.</b> Try it in a virtual machine, install it over SSH, with one command on the machine or from a USB stick, or download it.</li>
+</ol>
+<h1 id="words">Words</h1>
+<dl class="facts wide-terms">
+<dt>Flake</dt><dd>A folder with Nix code, a list of inputs and a lock file. In nixplore it is what you edit, release and share.</dd>
+<dt>Unit</dt><dd>One thing in a flake: a NixOS system, a home, a Mac, a system-manager configuration, a development shell, a package or a module.</dd>
+<dt>Option</dt><dd>A setting that a module offers, such as <code>services.nginx.enable</code>. Modules do the work of installing programs, writing their configuration and starting services.</dd>
+<dt>Input</dt><dd>Another flake that yours uses, at least nixpkgs, which contains the packages.</dd>
+<dt>Home Manager</dt><dd>Does for your home folder what NixOS does for a system. It works on every Linux distribution and on macOS.</dd>
+<dt>nix-darwin</dt><dd>Manages the settings, programs and services of a Mac.</dd>
+<dt>system-manager</dt><dd>Manages services and files below /etc on other distributions, such as Ubuntu and Debian.</dd>
+<dt>Channel</dt><dd>The version of nixpkgs. {{range .Data.Channels}}<code>{{.Name}}</code> {{end}}</dd>
+</dl>
+<h1 id="check">Checking</h1>
+<table><tr><th>Level</th><th>What happens</th><th>Finds</th></tr>
+<tr><td><b>Vet</b></td><td>Compares the configuration with the documentation of all options and packages. Runs all the time.</td><td>Misspelt options, wrong types, missing packages, settings that lock you out, plain passwords</td></tr>
+<tr><td><b>Validate</b></td><td>Generates the code, locks the inputs and evaluates every unit with Nix.</td><td>Conflicts between modules, failed assertions</td></tr>
+<tr><td><b>Build</b></td><td>Builds the units, or downloads them from the binary cache.</td><td>Packages that do not build, configuration files with errors</td></tr>
+<tr><td><b>Verify</b></td><td>Uses the result: starts systems in a virtual machine, opens shells, builds packages twice.</td><td>Services that do not start, builds that differ each time</td></tr></table>
+<h1 id="deploy">Installing</h1>
+<p>The page <em>Deploy</em> of a flake lists the ways for each unit. nixplore can connect to a machine over SSH, or you run one command on the machine:</p>
+{{template "cmd" (print "curl -fsSL " .Data.Base "/install/nixos/NAME | sh")}}
+<p>The script installs Nix if it is missing, shows what it is going to do and asks before it changes anything. For private flakes, create an install link, it works for one machine and expires. When a machine cannot be reached after a deployment over SSH, it goes back to its old configuration by itself.</p>
+<h1 id="share">Sharing</h1>
+<p>A flake is private until you publish it or share its secret link. Others then read it here, copy it, clone it with git and use its address as an input. They see the latest release, never unfinished changes. A mirror on GitHub, GitLab, Codeberg or any other git server can follow your releases.</p>
+<h1 id="agents">Agents and command line</h1>
+<p>Everything on these pages is also a command and a tool for agents. <code>nixplore guide</code> prints the text below, which explains nixplore to an agent.</p>
+{{if .Data.Local}}{{template "cmd" "claude mcp add nixplore -- nixplore mcp"}}
+<p class="muted">Other clients start the program <code>nixplore mcp</code> and talk to it over its standard input and output.</p>{{else}}
+<p>Agents connect to <code>{{.Data.Base}}/mcp</code> with an <a href="/settings#tokens">access token</a>.</p>{{end}}
+<details class="box guide"><summary class="box-head">{{icon "terminal"}} The guide for agents</summary><div class="box-body">{{md .Data.Guide}}</div></details>
+<h1 id="api">API</h1>
+<p>Send a JSON object to <code>POST {{.Data.Base}}/api/v1/NAME</code> with the header <code>Authorization: Bearer TOKEN</code>. Operations that only read also answer to GET. There is a description for generators in <a href="/api/v1/openapi.json" hx-boost="false">OpenAPI format</a>.</p>
+{{range .Data.Groups}}<h3>{{.Title}}</h3><table class="ops"><tr><th>Operation</th><th>Command</th><th>What it does</th></tr>
+{{range .Ops}}<tr><td><code>{{.Name}}</code></td><td><code>nixplore {{.Use}}</code></td><td>{{.Description}}</td></tr>{{end}}</table>{{end}}
+</div></div>{{end}}

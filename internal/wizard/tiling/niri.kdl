@@ -1,0 +1,160 @@
+// niri configuration. Everything here is yours to change.
+// Reference: https://niri-wm.github.io/niri/Configuration:-Introduction
+
+input {
+    keyboard {
+        xkb {
+            layout "{{.Layout}}"
+            {{- if .Variant}}
+            variant "{{.Variant}}"
+            {{- end}}
+        }
+        numlock
+    }
+    touchpad {
+        tap
+        natural-scroll
+    }
+}
+
+layout {
+    gaps 12
+    background-color "#0d1117"
+    center-focused-column "never"
+
+    // Widths that Mod+R switches between
+    preset-column-widths {
+        proportion 0.33333
+        proportion 0.5
+        proportion 0.66667
+    }
+    default-column-width { proportion 0.5; }
+
+    focus-ring {
+        width 2
+        active-color "#2f81f7"
+        inactive-color "#30363d"
+    }
+    border { off; }
+}
+
+// Let applications leave the title bar to niri
+prefer-no-csd
+
+screenshot-path "~/Pictures/Screenshots/%Y-%m-%d %H-%M-%S.png"
+
+hotkey-overlay { skip-at-startup; }
+
+window-rule {
+    geometry-corner-radius 8
+    clip-to-geometry true
+}
+
+window-rule {
+    match app-id=r#"firefox$"# title="^Picture-in-Picture$"
+    open-floating true
+}
+
+// Mod is the Super key, the one with the Windows logo.
+// Mod+Shift+/ shows the most important shortcuts.
+binds {
+    Mod+Shift+Slash { show-hotkey-overlay; }
+
+    // Programs
+    Mod+Return hotkey-overlay-title="Open a terminal" { spawn-sh "{{.Terminal}}"; }
+    Mod+D hotkey-overlay-title="Run an application" { spawn-sh "{{.Launcher}}"; }
+    Mod+E hotkey-overlay-title="Open the file manager" { spawn-sh "nautilus"; }
+    {{- if .Clipboard}}
+    Mod+Alt+V hotkey-overlay-title="Clipboard history" { spawn-sh "{{.Clipboard}}"; }
+    {{- end}}
+
+    // Session
+    Mod+Alt+L hotkey-overlay-title="Lock the screen" { spawn-sh "{{.Lock}}"; }
+    {{- if .Session}}
+    Mod+Escape hotkey-overlay-title="Log out or shut down" { spawn-sh "{{.Session}}"; }
+    {{- end}}
+    Mod+Shift+E { quit; }
+    Ctrl+Alt+Delete { quit; }
+    Mod+Shift+P { power-off-monitors; }
+
+    // Media keys
+    XF86AudioRaiseVolume allow-when-locked=true { spawn-sh "{{.VolumeUp}}"; }
+    XF86AudioLowerVolume allow-when-locked=true { spawn-sh "{{.VolumeDown}}"; }
+    XF86AudioMute allow-when-locked=true { spawn-sh "{{.Mute}}"; }
+    XF86AudioMicMute allow-when-locked=true { spawn-sh "{{.MicMute}}"; }
+    XF86MonBrightnessUp allow-when-locked=true { spawn-sh "{{.BrightnessUp}}"; }
+    XF86MonBrightnessDown allow-when-locked=true { spawn-sh "{{.BrightnessDown}}"; }
+    XF86AudioPlay allow-when-locked=true { spawn-sh "{{.Play}}"; }
+    XF86AudioPause allow-when-locked=true { spawn-sh "{{.Play}}"; }
+    XF86AudioNext allow-when-locked=true { spawn-sh "{{.Next}}"; }
+    XF86AudioPrev allow-when-locked=true { spawn-sh "{{.Previous}}"; }
+
+    // Screenshots
+    Print { screenshot; }
+    Ctrl+Print { screenshot-screen; }
+    Alt+Print { screenshot-window; }
+
+    // Windows
+    Mod+O repeat=false { toggle-overview; }
+    Mod+Q repeat=false { close-window; }
+    Mod+F { maximize-column; }
+    Mod+Shift+F { fullscreen-window; }
+    Mod+C { center-column; }
+    Mod+W { toggle-column-tabbed-display; }
+    Mod+V { toggle-window-floating; }
+    Mod+Shift+V { switch-focus-between-floating-and-tiling; }
+    Mod+R { switch-preset-column-width; }
+    Mod+Shift+R { switch-preset-window-height; }
+    Mod+Minus { set-column-width "-10%"; }
+    Mod+Equal { set-column-width "+10%"; }
+    Mod+Shift+Minus { set-window-height "-10%"; }
+    Mod+Shift+Equal { set-window-height "+10%"; }
+
+    // Put a window into the column next to it, or take it out again
+    Mod+BracketLeft { consume-or-expel-window-left; }
+    Mod+BracketRight { consume-or-expel-window-right; }
+
+    // Move between windows, with Shift take the window along
+    Mod+Left { focus-column-left; }
+    Mod+Down { focus-window-or-workspace-down; }
+    Mod+Up { focus-window-or-workspace-up; }
+    Mod+Right { focus-column-right; }
+    Mod+H { focus-column-left; }
+    Mod+J { focus-window-or-workspace-down; }
+    Mod+K { focus-window-or-workspace-up; }
+    Mod+L { focus-column-right; }
+    Mod+Shift+Left { move-column-left; }
+    Mod+Shift+Down { move-window-down-or-to-workspace-down; }
+    Mod+Shift+Up { move-window-up-or-to-workspace-up; }
+    Mod+Shift+Right { move-column-right; }
+    Mod+Shift+H { move-column-left; }
+    Mod+Shift+J { move-window-down-or-to-workspace-down; }
+    Mod+Shift+K { move-window-up-or-to-workspace-up; }
+    Mod+Shift+L { move-column-right; }
+    Mod+Home { focus-column-first; }
+    Mod+End { focus-column-last; }
+
+    // Monitors
+    Mod+Ctrl+Left { focus-monitor-left; }
+    Mod+Ctrl+Down { focus-monitor-down; }
+    Mod+Ctrl+Up { focus-monitor-up; }
+    Mod+Ctrl+Right { focus-monitor-right; }
+    Mod+Ctrl+Shift+Left { move-column-to-monitor-left; }
+    Mod+Ctrl+Shift+Down { move-column-to-monitor-down; }
+    Mod+Ctrl+Shift+Up { move-column-to-monitor-up; }
+    Mod+Ctrl+Shift+Right { move-column-to-monitor-right; }
+
+    // Workspaces
+    Mod+Page_Down { focus-workspace-down; }
+    Mod+Page_Up { focus-workspace-up; }
+    Mod+Shift+Page_Down { move-column-to-workspace-down; }
+    Mod+Shift+Page_Up { move-column-to-workspace-up; }
+    Mod+WheelScrollDown cooldown-ms=150 { focus-workspace-down; }
+    Mod+WheelScrollUp cooldown-ms=150 { focus-workspace-up; }
+    Mod+Shift+WheelScrollDown { focus-column-right; }
+    Mod+Shift+WheelScrollUp { focus-column-left; }
+    {{- range $i := .Numbers}}
+    Mod+{{$i}} { focus-workspace {{$i}}; }
+    Mod+Shift+{{$i}} { move-column-to-workspace {{$i}}; }
+    {{- end}}
+}

@@ -1,0 +1,53 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"selfRequestsOnly":true,"historyCacheSize":0,"defaultSettleDelay":0,"refreshOnHistoryMiss":true,"responseHandling":[{"code":"204","swap":false},{"code":"...","swap":true}]}'>
+<title>{{.Title}} · nixplore</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css?v={{.Stamp}}">
+<link rel="stylesheet" href="/static/code.css?v={{.Stamp}}">
+<script src="/static/htmx.min.js?v={{.Stamp}}" defer></script>
+<script src="/static/app.js?v={{.Stamp}}" defer></script>
+</head>
+<body hx-boost="true" hx-indicator="#loading">
+<div id="loading" class="htmx-indicator" aria-hidden="true"></div>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="header">
+  <a class="logo" href="/"><img src="/static/icon.svg" alt=""><span>nixplore</span></a>
+  <nav class="nav" aria-label="Main">
+    {{if .Me}}<a href="/new"{{if eq .Nav "new"}} aria-current="page"{{end}}>New</a>{{end}}
+    <a href="/packages"{{if eq .Nav "packages"}} aria-current="page"{{end}}>Packages</a>
+    <a href="/options"{{if eq .Nav "options"}} aria-current="page"{{end}}>Options</a>
+    <a href="/hardware"{{if eq .Nav "hardware"}} aria-current="page"{{end}}>Hardware</a>
+    <a href="/flakes"{{if eq .Nav "flakes"}} aria-current="page"{{end}}>Flakes</a>
+  </nav>
+  <form class="search" action="/packages" role="search">
+    {{icon "search"}}<input id="search" type="search" name="q" value="{{.Query}}" placeholder="Search packages and options" aria-label="Search packages and options" autocomplete="off"><kbd>/</kbd>
+  </form>
+  {{if .Me}}<a class="btn quiet icon-only" href="/jobs" title="Checks, builds and deployments" aria-label="Jobs">{{icon "pulse"}}</a>{{end}}
+  <a class="btn quiet icon-only" href="/help" title="Help" aria-label="Help">{{icon "question"}}</a>
+  {{if .Me}}
+  <details class="dropdown">
+    <summary class="avatar" aria-label="Your account">{{slice .Me.Name 0 1}}</summary>
+    <div class="drop">
+      <div class="menu-title">{{.Me.Name}}{{if .Accounts}} · {{.Me.Role}}{{end}}</div>
+      <a href="/">{{icon "repo"}} Your flakes</a>
+      <a href="/jobs">{{icon "pulse"}} Jobs</a>
+      <a href="/settings">{{icon "gear"}} Settings</a>
+      {{if .Accounts}}<hr><form method="post" action="/logout"><button>{{icon "sign-out"}} Log out</button></form>{{end}}
+    </div>
+  </details>
+  {{else}}<a class="btn" href="/login">Log in</a>{{end}}
+</header>
+<div id="flash" aria-live="polite">{{range .Flash}}{{template "flash" .}}{{end}}</div>
+<main id="main" class="{{if .Wide}}wide{{else if .Narrow}}narrow{{end}}">{{template "main" .}}</main>
+<footer class="footer">
+  <a href="/help">Help</a><a href="/help#agents">Agents and command line</a><a href="/help#api">API</a><a href="/install.sh" hx-boost="false">Install script</a>
+</footer>
+<template id="chip"><span class="chip"><span></span><input type="hidden"><button type="button" aria-label="Remove">{{icon "x"}}</button></span></template>
+<template id="offline"><div class="flash error" role="alert">{{icon "alert"}}<p class="grow">The server cannot be reached. Is nixplore still running?</p><button type="button" class="btn quiet icon-only sm" data-close aria-label="Close">{{icon "x"}}</button></div></template>
+</body>
+</html>{{end}}

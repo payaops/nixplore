@@ -1,0 +1,14 @@
+{{define "main"}}{{$o := .Data.O}}
+<div class="title"><a href="/options?source={{$o.Source}}">{{sourceTitle $o.Source}}</a><span class="muted">/</span><h1 class="mono break">{{range $i, $c := .Data.Crumbs}}{{if $i}}.{{end}}<a href="/options/{{$o.Source}}/{{$c.Path}}">{{$c.Name}}</a>{{end}}</h1></div>
+<div class="cols side">
+<div class="stack">
+  {{with $o.Option}}<div class="box"><div class="box-body markdown">{{doc .Description}}</div>
+    <dl class="facts box-foot"><dt>Type</dt><dd>{{.Type}}</dd>{{with .Default}}<dt>Default</dt><dd><pre class="chroma">{{highlight "x.nix" .}}</pre></dd>{{end}}{{with .Example}}<dt>Example</dt><dd><pre class="chroma">{{highlight "x.nix" .}}</pre></dd>{{end}}</dl></div>{{end}}
+  {{if $o.Children}}<div class="box"><div class="box-head"><h2>Below {{$o.Path}}</h2></div>{{range $o.Children}}<a class="box-row link plain top" href="/options/{{$o.Source}}/{{.Path}}">{{if .Option}}{{icon "sliders" "muted"}}{{else}}{{icon "file-directory" "muted"}}{{end}}<div class="grow"><b class="mono break">{{.Name}}</b>{{with .Option}} <span class="muted small mono">{{cut 60 .Type}}</span><div class="muted">{{cut 160 (one .Description)}}</div>{{end}}</div>{{if gt .Options 1}}<span class="counter">{{.Options}}</span>{{end}}</a>{{end}}</div>{{end}}
+</div>
+<aside class="stack">
+  {{if $o.Option}}<div class="box"><div class="box-head"><h2>Set it</h2></div><div class="box-body stack-sm">
+    {{if not .Me}}<p class="muted"><a href="/login?next=/options/{{$o.Source}}/{{$o.Path}}">Log in</a> to set it in one of your flakes.</p>
+    {{else}}{{range .Data.Targets}}<a class="btn block" href="/{{.Flake}}/{{.Unit}}{{query "option" $o.Path}}#options">{{icon "sliders"}} <span class="cut">{{flakeName .Flake}} · {{.Unit}}</span></a>{{else}}<p class="muted">You have no {{sourceTitle $o.Source}} configuration yet. <a href="/new">Make one</a>.</p>{{end}}{{end}}</div></div>{{end}}
+  <dl class="facts"><dt>Release</dt><dd>{{$o.Release}}</dd>{{with $o.URL}}<dt>Module</dt><dd><a href="{{.}}" rel="noopener noreferrer" target="_blank">Source code</a></dd>{{end}}</dl>
+</aside></div>{{end}}

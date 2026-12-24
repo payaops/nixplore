@@ -1,0 +1,19 @@
+{{define "main"}}{{$f := .Data.F}}{{template "flake-head" $f}}
+<div class="cols side">
+<div class="stack">
+  <div class="box" id="problems"><div class="box-head"><h2 class="grow">Mistakes and hints</h2>{{if .Data.F.Findings}}<form method="post" action="{{$f.Base}}/do/fix"><button class="btn sm">{{icon "tools"}} Fix what is clear</button></form>{{end}}</div>
+    {{if $f.Findings}}{{template "findings" dict "Base" $f.Base "Findings" $f.Findings "Editable" $f.Editable "Unit" "" "Back" (print $f.Base "/checks")}}
+    {{else}}<div class="box-row">{{icon "check-circle-fill" "success"}}<span>No problems found in the configuration.</span></div>{{end}}</div>
+  <form class="box" method="post" action="{{$f.Base}}/do/check"><div class="box-head"><h2>Check it with Nix</h2></div><div class="box-body">
+    <div class="levels">
+      <label class="choice"><input type="radio" name="until" value="eval" checked><span class="grow"><b>Validate</b><small>Generate the code, lock the inputs and evaluate everything. Takes seconds.</small></span></label>
+      <label class="choice"><input type="radio" name="until" value="build"><span class="grow"><b>Build</b><small>Also build it, or download it from the cache. Takes minutes.</small></span></label>
+      <label class="choice"><input type="radio" name="until" value="verify"><span class="grow"><b>Verify</b><small>Also start systems in a virtual machine, open shells and build packages twice.</small></span></label>
+    </div>
+    {{if gt (len $f.Units) 1}}<fieldset class="field mt"><legend>Units</legend><div class="hint mb-sm">All when nothing is selected.</div><div class="row wrap">{{range $f.Units}}<label class="check"><input type="checkbox" name="unit" value="{{.Ref}}"><span>{{.Ref}}</span></label>{{end}}</div></fieldset>{{end}}
+    <button class="btn primary mt"{{if not (.Can "build")}} disabled{{end}}>{{icon "play"}} Start</button>{{if not (.Can "build")}} <span class="muted small">Your account may not run Nix on this server.</span>{{end}}</div></form>
+  {{if .Data.Jobs}}<div class="box"><div class="box-head"><h2 class="grow">Earlier checks</h2><a class="small" href="/jobs?flake={{$f.Ref}}">All jobs</a></div>{{range .Data.Jobs}}{{template "job-row" .}}{{end}}</div>{{end}}
+</div>
+<aside><form class="box" method="post" action="{{$f.Base}}/do/update"><div class="box-head"><h2>Inputs</h2></div>
+  {{range $f.Inputs}}<label class="box-row check"><input type="checkbox" name="input" value="{{.Name}}"><span><b>{{.Name}}</b><span class="small muted mono break block-text">{{.Locked}}</span></span></label>{{else}}<div class="box-body muted">The lock file is made by the first check.</div>{{end}}
+  <div class="box-foot stack-sm"><p class="muted small">Gets newer versions of the packages and modules. All when nothing is selected.</p><input type="hidden" name="until" value="eval"><button class="btn block"{{if not (.Can "build")}} disabled{{end}}>{{icon "sync"}} Update</button></div></form></aside></div>{{end}}

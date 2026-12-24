@@ -1,0 +1,9 @@
+{{define "main"}}{{$f := .Data.F}}{{$now := .Data.File.Path}}{{$q := query "release" .Data.Release}}{{template "flake-head" $f}}
+<div class="cols menu">
+<aside><form action="{{$f.Base}}/code" class="mb row" hx-get="{{$f.Base}}/code" hx-trigger="change" hx-target="body" hx-push-url="true"><select class="grow" name="release" aria-label="Version">{{if $f.Editable}}<option value="draft"{{if eq .Data.Release "draft"}} selected{{end}}>Current state</option>{{end}}{{range .Data.Releases}}<option{{if eq . $.Data.Files.Release}} selected{{end}}>{{.}}</option>{{end}}</select><noscript><button class="btn sm">Show</button></noscript></form>
+  <ul class="tree-list">{{range .Data.Entries}}<li class="d{{.Depth}}">{{if .Folder}}<span class="folder">{{icon "file-directory-fill"}} {{.Name}}</span>{{else}}<a href="{{$f.Base}}/code/{{.Path}}{{$q}}"{{if eq .Path $now}} aria-current="page"{{end}}>{{icon "file"}} <span class="cut">{{.Name}}</span></a>{{end}}</li>{{end}}</ul></aside>
+<section>
+  <div class="code-box"><div class="box-head"><span class="mono grow cut">{{$now}}</span>{{if .Data.File.Executable}}<span class="label">executable</span>{{end}}<a class="btn quiet sm" href="{{$f.Base}}/code/{{$now}}{{query "raw" "1" "release" .Data.Release}}" hx-boost="false">Raw</a><button type="button" class="btn quiet icon-only sm" data-copy="file-text" title="Copy" aria-label="Copy">{{icon "copy"}}</button></div>
+    <div class="lines"><pre class="numbers" aria-hidden="true">{{.Data.Numbers}}</pre><pre class="chroma" id="file-text">{{highlight $now .Data.File.Content}}</pre></div></div>
+  <p class="muted small mt-sm">{{if .Data.Files.Commit}}Commit <span class="mono">{{short .Data.Files.Commit}}</span> of {{.Data.Files.Release}}{{else}}The current state, not released yet{{end}}</p>
+</section></div>{{end}}
