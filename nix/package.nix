@@ -64,6 +64,7 @@ buildGoModule (finalAttrs: {
 
   meta = {
     description = "Make Nix configurations in the browser, on the command line and with AI agents";
+    license = lib.licenses.mit;
     mainProgram = "nixplore";
     platforms = lib.platforms.unix;
   };
