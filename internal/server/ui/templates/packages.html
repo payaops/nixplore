@@ -1,0 +1,29 @@
+{{define "main"}}{{$q := .Data.Q}}{{$r := .Data.R}}
+{{template "search-tabs" dict "Q" $q.Query "Release" $q.Release "Now" "packages" "Sources" .Data.Sources}}
+<div class="cols menu">
+<aside>
+  <form action="/packages" class="stack-sm mb" hx-get="/packages" hx-trigger="change" hx-target="body" hx-push-url="true">
+    <input type="hidden" name="q" value="{{$q.Query}}"><input type="hidden" name="category" value="{{$q.Category}}"><input type="hidden" name="collection" value="{{$q.Collection}}">
+    <select class="block" name="release" aria-label="Release">{{range .Data.Releases}}<option value="{{.}}"{{if eq . $r.Release}} selected{{end}}>nixpkgs {{.}}</option>{{end}}</select>
+    <select class="block" name="system" aria-label="Platform"><option value="">All platforms</option>{{range .Data.Systems}}<option{{if eq . $q.System}} selected{{end}}>{{.}}</option>{{end}}</select>
+    <label class="check"><input type="checkbox" name="free" value="1"{{if $q.FreeOnly}} checked{{end}}><span>Only free software</span></label>
+    <noscript><button class="btn sm">Apply</button></noscript>
+  </form>
+  <div class="menu-title">Categories</div>
+  <ul class="menu-list across">
+    <li><a href="/packages{{query "q" $q.Query "release" $q.Release "system" $q.System "free" $q.FreeOnly}}"{{if not (or $q.Category $q.Collection)}} aria-current="true"{{end}}>All</a></li>
+    {{range .Data.Categories}}{{if .Count}}<li><a href="/packages{{query "category" .ID "q" $q.Query "release" $q.Release "system" $q.System "free" $q.FreeOnly}}"{{if eq .ID $q.Category}} aria-current="true"{{end}}><span class="grow">{{.Title}}</span><span class="counter">{{.Count}}</span></a></li>{{end}}{{end}}
+  </ul>
+  <div class="menu-title">Collections</div>
+  <ul class="menu-list across">{{range .Data.Collections}}{{if .Count}}<li><a href="/packages{{query "collection" .ID "q" $q.Query "release" $q.Release "system" $q.System "free" $q.FreeOnly}}"{{if eq .ID $q.Collection}} aria-current="true"{{end}}><span class="grow">{{.Title}}</span><span class="counter">{{.Count}}</span></a></li>{{end}}{{end}}</ul>
+</aside>
+<section>
+  <form action="/packages" class="row mb" role="search"><input class="grow" type="search" name="q" value="{{$q.Query}}" placeholder="Name, program or what it does" aria-label="Search packages" autofocus>
+    <input type="hidden" name="release" value="{{$q.Release}}"><input type="hidden" name="category" value="{{$q.Category}}"><input type="hidden" name="collection" value="{{$q.Collection}}"><button class="btn">Search</button></form>
+  {{if .Data.Missing}}<div class="flash warn">{{icon "database"}}<p class="grow">{{upper .Data.Missing}}</p></div>{{else}}
+  {{if .Data.Modules}}<div class="box"><div class="box-head"><h2 class="grow">Modules that set it up for you</h2></div>{{range .Data.Modules}}<a class="box-row link plain" href="/options/{{.Source}}/{{.Path}}{{query "release" $q.Release}}">{{icon (iconOf .Source) "muted"}}<div class="grow"><span class="mono strong break">{{.Path}}</span> <span class="muted">{{cut 120 (one .Description)}}</span></div><span class="label">{{sourceTitle .Source}}</span></a>{{end}}</div>{{end}}
+  <div class="box"><div class="box-head"><h2>{{plural $r.Total "package" "packages"}}</h2><span class="muted small">in nixpkgs {{$r.Release}}</span></div>
+    {{range $r.Packages}}<a class="box-row link plain top" href="/packages/{{.Attr}}{{query "release" $q.Release}}"><div class="grow"><div class="row wrap"><b class="mono">{{.Attr}}</b><span class="muted small">{{.Version}}</span>{{if not .Free}}<span class="label yellow">non-free</span>{{end}}{{if .Broken}}<span class="label red">broken</span>{{end}}</div><div class="muted">{{.Description}}</div></div></a>
+    {{else}}<div class="box-row muted">No package matches. Try fewer or other words, or look at the <a href="/options?q={{$q.Query}}">options</a>.</div>{{end}}
+  </div>{{template "pager" .Data.Pager}}{{end}}
+</section></div>{{end}}

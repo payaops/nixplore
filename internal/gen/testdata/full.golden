@@ -1,0 +1,615 @@
+==> .envrc <==
+use flake
+
+==> .gitignore <==
+result
+result-*
+.direnv/
+
+==> README.md <==
+# demo
+
+Everything at once
+
+## Contents
+
+| Name | Type | Files |
+| --- | --- | --- |
+| laptop | NixOS system | [`hosts/laptop`](hosts/laptop) |
+| kim | Home Manager | [`home/kim`](home/kim) |
+| kim@work | Home Manager | [`home/kim-work`](home/kim-work) |
+| mac | macOS (nix-darwin) | [`darwin/mac`](darwin/mac) |
+| vps | Linux system (system-manager) | [`systems/vps`](systems/vps) |
+| default | Development shell | [`shells/default`](shells/default) |
+| tool | Package | [`packages/tool`](packages/tool) |
+| hey | Package | [`packages/hey`](packages/hey) |
+| base | Reusable module | [`modules/nixos/base`](modules/nixos/base) |
+| themed | Reusable module | [`modules/home/themed`](modules/home/themed) |
+
+## Usage
+
+### laptop
+
+Daily driver
+
+```sh
+sudo nixos-rebuild switch --flake .#laptop
+```
+
+Try it in a virtual machine first:
+
+```sh
+nixos-rebuild build-vm --flake .#laptop
+```
+
+Install it on another machine over SSH. This deletes the system and all files there:
+
+```sh
+nix run nixpkgs#nixos-anywhere -- --flake .#laptop \
+  --disk-encryption-keys /tmp/secret.key PASSPHRASE_FILE \
+  root@ADDRESS
+```
+
+Build the Live ISO image:
+
+```sh
+nix build .#laptop-iso
+```
+
+Build the QEMU qcow2 (BIOS) image:
+
+```sh
+nix build .#laptop-qemu
+```
+
+### kim@work
+
+```sh
+nix run github:nix-community/home-manager -- switch -b backup --flake .#kim@work
+```
+
+### mac
+
+```sh
+sudo nix run github:nix-darwin/nix-darwin#darwin-rebuild -- switch --flake .#mac
+```
+
+### vps
+
+```sh
+nix run github:numtide/system-manager -- switch --sudo --flake .#vps
+```
+
+### default
+
+```sh
+nix develop .
+```
+
+### tool
+
+A tool
+
+```sh
+nix run .#tool
+```
+
+### hey
+
+```sh
+nix run .#hey
+```
+
+### base
+
+Import `inputs.demo.nixosModules.base` in your configuration and set `my.base.enable = true;`.
+
+### themed
+
+Import `inputs.demo.homeModules.themed` in your configuration.
+
+## Updating
+
+```sh
+nix flake update
+```
+
+This refreshes `flake.lock`. Apply the configuration again afterwards.
+
+==> darwin/mac/default.nix <==
+{ pkgs, ... }:
+{
+  environment.systemPackages = [ pkgs.jq ];
+
+  nixpkgs = {
+    config = {
+      allowUnfree = true;
+      permittedInsecurePackages = [ "olm-3.2.16" ];
+    };
+
+    hostPlatform = "aarch64-darwin";
+  };
+
+  nix.settings.experimental-features = [
+    "nix-command"
+    "flakes"
+  ];
+
+  # The release this was first set up with. Keep it, even when you upgrade.
+  system.stateVersion = 7;
+}
+
+==> extra.nix <==
+{
+  services.fwupd.enable = true;
+}
+
+==> flake.nix <==
+{
+  description = "Everything at once";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+    catppuccin = {
+      url = "github:catppuccin/nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    disko = {
+      url = "github:nix-community/disko";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    home-manager = {
+      url = "github:nix-community/home-manager";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    nix-darwin = {
+      url = "github:nix-darwin/nix-darwin";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    nixos-hardware = {
+      url = "github:NixOS/nixos-hardware";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    stylix = {
+      url = "github:nix-community/stylix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    system-manager = {
+      url = "github:numtide/system-manager";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    zen-browser = {
+      url = "github:0xc000022070/zen-browser-flake";
+      inputs = {
+        home-manager.follows = "home-manager";
+        nixpkgs.follows = "nixpkgs";
+      };
+    };
+  };
+
+  outputs =
+    {
+      self,
+      nixpkgs,
+      home-manager,
+      nix-darwin,
+      system-manager,
+      ...
+    }@inputs:
+    let
+      forAllSystems = nixpkgs.lib.genAttrs [
+        "x86_64-linux"
+        "aarch64-darwin"
+      ];
+
+      pkgsFor = forAllSystems (
+        system:
+        import nixpkgs {
+          inherit system;
+          config = {
+            allowUnfree = true;
+            permittedInsecurePackages = [ "olm-3.2.16" ];
+          };
+        }
+      );
+    in
+    {
+      nixosConfigurations.laptop = nixpkgs.lib.nixosSystem {
+        specialArgs = { inherit inputs; };
+        modules = [ ./hosts/laptop ];
+      };
+
+      darwinConfigurations.mac = nix-darwin.lib.darwinSystem {
+        specialArgs = { inherit inputs; };
+        modules = [ ./darwin/mac ];
+      };
+
+      systemConfigs.vps = system-manager.lib.makeSystemConfig {
+        specialArgs = { inherit inputs; };
+        modules = [ ./systems/vps ];
+      };
+
+      homeConfigurations."kim@work" = home-manager.lib.homeManagerConfiguration {
+        pkgs = pkgsFor.aarch64-darwin;
+        extraSpecialArgs = { inherit inputs; };
+        modules = [ ./home/kim-work ];
+      };
+
+      nixosModules.base = ./modules/nixos/base;
+
+      homeModules.themed = import ./modules/home/themed { inherit inputs; };
+
+      packages =
+        nixpkgs.lib.recursiveUpdate
+          (forAllSystems (system: {
+            tool = pkgsFor.${system}.callPackage ./packages/tool/package.nix { };
+            hey = pkgsFor.${system}.callPackage ./packages/hey/package.nix { };
+          }))
+          {
+            x86_64-linux = {
+              laptop-iso = self.nixosConfigurations.laptop.config.system.build.images.iso;
+              laptop-qemu = self.nixosConfigurations.laptop.config.system.build.images.qemu;
+            };
+          };
+
+      devShells = forAllSystems (system: {
+        default = import ./shells/default { pkgs = pkgsFor.${system}; };
+      });
+
+      formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt-tree);
+    };
+}
+
+==> home/kim-work/default.nix <==
+{
+  home = {
+    username = "kim";
+    homeDirectory = "/Users/kim";
+
+    # The release this was first set up with. Keep it, even when you upgrade.
+    stateVersion = "27.05";
+  };
+
+  programs.home-manager.enable = true;
+}
+
+==> home/kim/default.nix <==
+{ pkgs, ... }:
+{
+  home = {
+    # The release this was first set up with. Keep it, even when you upgrade.
+    stateVersion = "27.05";
+
+    packages = [ pkgs.ripgrep ];
+
+    file = {
+      ".config/app/config.toml".source = ./files/.config/app/config.toml;
+      "bin/hi" = {
+        source = ./files/bin/hi;
+        executable = true;
+      };
+    };
+  };
+
+  programs.git.enable = true;
+}
+
+==> home/kim/files/.config/app/config.toml <==
+a = 1
+
+==> home/kim/files/bin/hi <==
+echo hi
+
+==> hosts/laptop/default.nix <==
+# Daily driver
+{
+  config,
+  inputs,
+  lib,
+  pkgs,
+  ...
+}:
+{
+  imports = [
+    inputs.disko.nixosModules.disko
+    inputs.home-manager.nixosModules.home-manager
+    inputs.nixos-hardware.nixosModules.framework-13-7040-amd
+    inputs.stylix.nixosModules.stylix
+    inputs.self.nixosModules.base
+    ./disko.nix
+    ../../extra.nix
+    { services.openssh.settings.PasswordAuthentication = lib.mkForce false; }
+  ];
+
+  boot.loader = {
+    systemd-boot = {
+      enable = true;
+      configurationLimit = 10;
+    };
+
+    efi.canTouchEfiVariables = true;
+  };
+
+  networking = {
+    hostName = "laptop";
+
+    firewall.allowedTCPPorts = [
+      80
+      443
+    ];
+  };
+
+  # Where the machine lives
+  time.timeZone = "Europe/Berlin";
+
+  users.users.kim.isNormalUser = true;
+
+  services = {
+    nginx = {
+      enable = true;
+      virtualHosts."example.org".root = "/srv/www";
+    };
+
+    openssh = lib.mkIf config.services.nginx.enable { enable = true; };
+  };
+
+  image.modules.qemu.boot.initrd.availableKernelModules = [
+    "virtio_blk"
+    "virtio_pci"
+    "virtio_scsi"
+  ];
+
+  systemd.tmpfiles.settings.nixplore."/var/lib/x.conf"."L+".argument = "${./files/var/lib/x.conf}";
+
+  environment = {
+    systemPackages = with pkgs; [
+      git
+      python3Packages.requests
+      inputs.zen-browser.packages.${pkgs.stdenv.hostPlatform.system}.default
+    ];
+
+    etc = {
+      motd.source = ./files/etc/motd;
+      "a b".source = ./files/etc/a_b;
+      "run.sh" = {
+        source = ./files/etc/run.sh;
+        mode = "0755";
+      };
+    };
+  };
+
+  home-manager = {
+    useGlobalPkgs = true;
+    useUserPackages = true;
+    backupFileExtension = "hm-backup";
+    extraSpecialArgs = { inherit inputs; };
+    users.kim = ../../home/kim;
+  };
+
+  nixpkgs = {
+    config = {
+      allowUnfree = true;
+      permittedInsecurePackages = [ "olm-3.2.16" ];
+    };
+
+    hostPlatform = "x86_64-linux";
+    overlays = [ inputs.rust-overlay.overlays.default ];
+  };
+
+  nix.settings.experimental-features = [
+    "nix-command"
+    "flakes"
+  ];
+
+  # The release this was first set up with. Keep it, even when you upgrade.
+  system.stateVersion = "27.05";
+}
+
+==> hosts/laptop/disko.nix <==
+{
+  disko.devices = {
+    disk = {
+      main = {
+        type = "disk";
+        device = "/dev/disk/by-id/nvme-x";
+        content = {
+          type = "gpt";
+          partitions = {
+            ESP = {
+              size = "1G";
+              type = "EF00";
+              content = {
+                type = "filesystem";
+                format = "vfat";
+                mountpoint = "/boot";
+                mountOptions = [ "umask=0077" ];
+              };
+            };
+
+            luks = {
+              size = "100%";
+              content = {
+                type = "luks";
+                name = "cryptroot";
+                # Read during the installation. Every start asks for the passphrase
+                passwordFile = "/tmp/secret.key";
+                settings.allowDiscards = true;
+                content = {
+                  type = "btrfs";
+                  extraArgs = [ "-f" ];
+                  subvolumes = {
+                    "/root" = {
+                      mountpoint = "/";
+                      mountOptions = [
+                        "compress=zstd"
+                        "noatime"
+                      ];
+                    };
+                    "/home" = {
+                      mountpoint = "/home";
+                      mountOptions = [
+                        "compress=zstd"
+                        "noatime"
+                      ];
+                    };
+                    "/nix" = {
+                      mountpoint = "/nix";
+                      mountOptions = [
+                        "compress=zstd"
+                        "noatime"
+                      ];
+                    };
+                    "/swap" = {
+                      mountpoint = "/.swapvol";
+                      swap.swapfile.size = "8G";
+                    };
+                  };
+                };
+              };
+            };
+          };
+        };
+      };
+    };
+  };
+}
+
+==> hosts/laptop/files/etc/a_b <==
+x
+
+==> hosts/laptop/files/etc/motd <==
+hello
+
+==> hosts/laptop/files/etc/run.sh <==
+#!/bin/sh
+
+==> hosts/laptop/files/var/lib/x.conf <==
+y
+
+==> modules/home/themed/default.nix <==
+{ inputs }:
+{
+  imports = [ inputs.catppuccin.homeModules.catppuccin ];
+
+  catppuccin.enable = true;
+}
+
+==> modules/nixos/base/default.nix <==
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  cfg = config.my.base;
+in
+{
+  options.my.base.enable = lib.mkEnableOption "base";
+
+  config = lib.mkIf cfg.enable {
+    programs.zsh.enable = true;
+
+    environment.systemPackages = with pkgs; [
+      vim
+      htop
+    ];
+  };
+}
+
+==> packages/hey/package.nix <==
+{
+  writeShellApplication,
+  jq,
+}:
+writeShellApplication {
+  name = "hey";
+  runtimeInputs = [ jq ];
+  text = ''
+    echo "$1"
+  '';
+}
+
+==> packages/tool/package.nix <==
+{
+  lib,
+  fetchFromGitHub,
+  buildGoModule,
+}:
+buildGoModule (finalAttrs: {
+  pname = "tool";
+  version = "1.0.0";
+
+  src = fetchFromGitHub {
+    owner = "o";
+    repo = "r";
+    tag = "v${finalAttrs.version}";
+    hash = lib.fakeHash;
+  };
+
+  vendorHash = lib.fakeHash;
+
+  meta = {
+    description = "A tool";
+    homepage = "https://example.org";
+    license = lib.licenses.mit;
+    mainProgram = "tool";
+  };
+})
+
+==> shells/default/default.nix <==
+{ pkgs }:
+pkgs.mkShell {
+  packages = with pkgs; [
+    go
+    gopls
+    (pkgs.writeShellScriptBin "db" ''
+      echo ''${X}
+    '')
+  ];
+
+  env = {
+    FOO = "b\${a}r";
+    # Lets prebuilt binaries find these libraries
+    LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [ pkgs.zlib ];
+  };
+
+  shellHook = ''
+    echo hi
+  '';
+}
+
+==> systems/vps/default.nix <==
+{ pkgs, ... }:
+{
+  environment = {
+    systemPackages = [ pkgs.htop ];
+    etc.x.source = ./files/etc/x;
+  };
+
+  nixpkgs = {
+    config = {
+      allowUnfree = true;
+      permittedInsecurePackages = [ "olm-3.2.16" ];
+    };
+
+    hostPlatform = "x86_64-linux";
+  };
+}
+
+==> systems/vps/files/etc/x <==
+1
+

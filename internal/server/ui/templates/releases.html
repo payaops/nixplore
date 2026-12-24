@@ -1,0 +1,14 @@
+{{define "main"}}{{$f := .Data.F}}{{template "flake-head" $f}}
+<div class="cols side">
+<div class="stack">
+  {{range .Data.Releases}}<div class="box"><div class="box-head">{{icon "tag"}}<h2 class="grow"><a href="{{$f.Base}}/releases/{{.Number}}">v{{.Number}}</a>{{if eq .Number $f.Releases}} <span class="label green">Latest</span>{{end}}</h2><span class="muted small">{{ago .Created}} · <span class="mono">{{short .Commit}}</span></span></div>
+    <div class="box-body"><div class="markdown">{{if .Notes}}{{md .Notes}}{{else}}<p class="muted">No notes.</p>{{end}}</div>
+    <div class="row wrap mt-sm">{{if .Level}}<span class="label green">{{icon "check"}} checked: {{levelName .Level}}</span>{{end}}<span class="end row wrap"><a class="btn sm" href="{{$f.Base}}/code?release=v{{.Number}}">{{icon "code"}} Code</a><a class="btn sm" href="{{$f.Base}}/archive/v{{.Number}}.tar.gz" hx-boost="false">{{icon "download"}} Download</a><a class="btn sm" href="{{$f.Base}}/deploy?release=v{{.Number}}">{{icon "rocket"}} Deploy</a></span></div></div></div>
+  {{else}}{{template "blank" dict "icon" "tag" "title" "No releases yet" "text" "A release is the Nix code together with a lock file that pins every input. It never changes."}}{{end}}
+</div>
+{{if $f.Editable}}<aside><form class="box" id="new" method="post" action="{{$f.Base}}/do/release"><div class="box-head"><h2>New release{{if $f.Releases}} v{{add $f.Releases 1}}{{end}}</h2></div><div class="box-body">
+  {{if $f.Errors}}<div class="flash error mb">{{icon "alert"}}<p>{{plural $f.Errors "error" "errors"}} to fix first, <a href="{{$f.Base}}/checks">see the checks</a>.</p></div>{{else if and $f.Releases (not $f.Unsaved)}}<p class="muted">Nothing was changed since {{$f.LatestTag}}.</p>{{end}}
+  <div class="field"><label for="notes">What is new?</label><textarea id="notes" name="notes" rows="4" placeholder="Made up from the changes when it is empty"></textarea></div>
+  <div class="field"><label for="until">Check it first</label><select class="block" id="until" name="until"><option value="eval" selected>Validate: evaluate everything</option><option value="build">Build everything</option><option value="verify">Verify: also start it</option><option value="lock">Only lock the inputs</option></select></div>
+  {{if or $f.Errors (and $f.Releases (not $f.Unsaved))}}<label class="check mb"><input type="checkbox" name="force" value="1"><span>Release it anyway</span></label>{{end}}
+  <button class="btn primary block"{{if not (.Can "build")}} disabled{{end}}>{{icon "tag"}} Release</button></div></form></aside>{{end}}</div>{{end}}

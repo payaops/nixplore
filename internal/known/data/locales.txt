@@ -1,0 +1,101 @@
+en_US.UTF-8	English (United States)
+en_GB.UTF-8	English (United Kingdom)
+en_AU.UTF-8	English (Australia)
+en_CA.UTF-8	English (Canada)
+en_DK.UTF-8	English (Denmark, ISO dates)
+en_IE.UTF-8	English (Ireland)
+en_IN	English (India)
+en_NZ.UTF-8	English (New Zealand)
+en_SG.UTF-8	English (Singapore)
+en_ZA.UTF-8	English (South Africa)
+af_ZA.UTF-8	Afrikaans
+sq_AL.UTF-8	Albanian
+am_ET	Amharic
+ar_EG.UTF-8	Arabic (Egypt)
+ar_SA.UTF-8	Arabic (Saudi Arabia)
+hy_AM	Armenian
+az_AZ	Azerbaijani
+eu_ES.UTF-8	Basque
+be_BY.UTF-8	Belarusian
+bn_BD	Bengali (Bangladesh)
+bn_IN	Bengali (India)
+bs_BA.UTF-8	Bosnian
+pt_BR.UTF-8	Brazilian Portuguese
+bg_BG.UTF-8	Bulgarian
+ca_ES.UTF-8	Catalan
+zh_CN.UTF-8	Chinese (Simplified)
+zh_HK.UTF-8	Chinese (Hong Kong)
+zh_TW.UTF-8	Chinese (Traditional)
+hr_HR.UTF-8	Croatian
+cs_CZ.UTF-8	Czech
+da_DK.UTF-8	Danish
+nl_NL.UTF-8	Dutch (Netherlands)
+nl_BE.UTF-8	Dutch (Belgium)
+eo	Esperanto
+et_EE.UTF-8	Estonian
+fi_FI.UTF-8	Finnish
+fr_FR.UTF-8	French (France)
+fr_BE.UTF-8	French (Belgium)
+fr_CA.UTF-8	French (Canada)
+fr_CH.UTF-8	French (Switzerland)
+gl_ES.UTF-8	Galician
+ka_GE.UTF-8	Georgian
+de_DE.UTF-8	German (Germany)
+de_AT.UTF-8	German (Austria)
+de_CH.UTF-8	German (Switzerland)
+el_GR.UTF-8	Greek
+gu_IN	Gujarati
+he_IL.UTF-8	Hebrew
+hi_IN	Hindi
+hu_HU.UTF-8	Hungarian
+is_IS.UTF-8	Icelandic
+id_ID.UTF-8	Indonesian
+ga_IE.UTF-8	Irish
+it_IT.UTF-8	Italian (Italy)
+it_CH.UTF-8	Italian (Switzerland)
+ja_JP.UTF-8	Japanese
+kk_KZ.UTF-8	Kazakh
+km_KH	Khmer
+ko_KR.UTF-8	Korean
+ku_TR.UTF-8	Kurdish
+lv_LV.UTF-8	Latvian
+lt_LT.UTF-8	Lithuanian
+mk_MK.UTF-8	Macedonian
+ms_MY.UTF-8	Malay
+ml_IN	Malayalam
+mt_MT.UTF-8	Maltese
+mr_IN	Marathi
+mn_MN	Mongolian
+ne_NP	Nepali
+nb_NO.UTF-8	Norwegian Bokmål
+nn_NO.UTF-8	Norwegian Nynorsk
+fa_IR	Persian
+pl_PL.UTF-8	Polish
+pt_PT.UTF-8	Portuguese (Portugal)
+pa_IN	Punjabi
+ro_RO.UTF-8	Romanian
+ru_RU.UTF-8	Russian
+ru_UA.UTF-8	Russian (Ukraine)
+sr_RS	Serbian (Cyrillic)
+sr_RS@latin	Serbian (Latin)
+si_LK	Sinhala
+sk_SK.UTF-8	Slovak
+sl_SI.UTF-8	Slovenian
+es_ES.UTF-8	Spanish (Spain)
+es_AR.UTF-8	Spanish (Argentina)
+es_CL.UTF-8	Spanish (Chile)
+es_CO.UTF-8	Spanish (Colombia)
+es_MX.UTF-8	Spanish (Mexico)
+es_US.UTF-8	Spanish (United States)
+sw_KE	Swahili
+sv_SE.UTF-8	Swedish (Sweden)
+sv_FI.UTF-8	Swedish (Finland)
+ta_IN	Tamil
+te_IN	Telugu
+th_TH.UTF-8	Thai
+tr_TR.UTF-8	Turkish
+uk_UA.UTF-8	Ukrainian
+ur_PK	Urdu
+uz_UZ.UTF-8	Uzbek
+vi_VN	Vietnamese
+cy_GB.UTF-8	Welsh

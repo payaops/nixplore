@@ -1,0 +1,25 @@
+{{define "main"}}{{$f := .Data.F}}{{$d := .Data}}{{$p := .Data.P}}{{template "flake-head" $f}}
+{{if not $p}}{{template "blank" dict "icon" "rocket" "title" "Nothing to deploy yet" "text" "Add a system, a home, a shell or a package first."}}{{else}}
+<div class="cols menu">
+<nav aria-label="Units">
+  <div class="menu-title hide-small">What do you want to use?</div>
+  <ul class="menu-list across">{{range $f.Units}}<li><a href="{{$f.Base}}/deploy/{{.Ref}}{{query "release" $d.Release}}"{{if eq .Ref $p.Unit}} aria-current="page"{{end}}>{{icon (iconOf .Ref)}} <span class="grow cut">{{base .Ref}}</span><span class="muted small">{{.Title}}</span></a></li>{{end}}</ul>
+  <form method="get" action="{{$d.At}}" class="field"><label for="release">Version</label>
+    <select class="block" id="release" name="release" hx-get="{{$d.At}}" hx-trigger="change" hx-target="body" hx-push-url="true" hx-include="this">
+      <option value="">{{if $d.Tags}}Latest release{{else}}Current state{{end}}</option>
+      {{range $d.Tags}}<option{{if eq . $d.Release}} selected{{end}}>{{.}}</option>{{end}}
+      {{if and $f.Editable $d.Tags}}<option value="draft"{{if eq $d.Release "draft"}} selected{{end}}>Current state, not released</option>{{end}}
+    </select></form>
+</nav>
+<div class="stack">
+  <div class="title"><h2 class="row">{{icon (iconOf $p.Unit)}} Use {{base $p.Unit}}</h2><span class="label{{if ne $p.Release "draft"}} green{{end}}">{{icon "tag"}} {{if eq $p.Release "draft"}}current state{{else}}{{$p.Release}}{{end}}</span></div>
+  {{if $p.Notes}}<div class="flash">{{icon "info"}}<ul class="grow notes">{{range $p.Notes}}<li class="markdown">{{md .}}</li>{{end}}</ul></div>{{end}}
+  {{range $p.Ways}}{{template "deploy-way" dict "Way" . "D" $d "F" $f "Can" ($.Can "build")}}{{else}}<div class="blank">{{icon "info" "big"}}<h3>Nothing to do here</h3><p class="muted">This is used by other units of the flake.</p></div>{{end}}
+  {{if $d.Links}}<div class="box" id="link"><div class="box-head">{{icon "link"}}<h2 class="grow">Install link for one machine</h2></div>
+    <form class="box-body" hx-post="{{$d.At}}/link" hx-target="#new-link" hx-swap="innerHTML">
+      <input type="hidden" name="release" value="{{$d.Release}}">
+      <p class="muted">A secret address with an install script made for this unit. The machine needs no account and no Nix. It reports its progress back to this page, and its hardware to the flake.</p>
+      <div class="row wrap"><label for="hours">It works for</label><select id="hours" name="hours"><option value="1">an hour</option><option value="24" selected>a day</option><option value="168">a week</option><option value="720">a month</option></select><button class="btn primary">{{icon "plus"}} Make a link</button></div>
+      <div id="new-link" class="mt-sm"></div></form>
+    {{template "deploy-links" $d.Links}}</div>{{end}}
+</div></div>{{end}}{{end}}

@@ -1,0 +1,64 @@
+{{/* deploy-way: one way to use a unit. Way, D (data of the page), F (flake), Can (build) */}}
+{{define "deploy-way"}}{{$w := .Way}}{{$at := .D.At}}<details class="box way" id="way-{{$w.ID}}" name="way"{{if eq .D.Open $w.ID}} open{{end}}>
+  <summary class="box-head"><span class="grow"><b>{{$w.Title}}</b>{{if $w.Erases}} <span class="label red">deletes data</span>{{end}}{{if $w.Method}} <span class="label green">nixplore does it</span>{{end}}<br><span class="muted">{{$w.When}}</span></span>{{icon "chevron-right" "chev"}}</summary>
+  <div class="box-body stack">
+    {{with $w.Blocked}}<div class="flash warn">{{icon "alert"}}<div class="grow"><p>{{.}}</p></div></div>{{end}}
+    {{if and $w.Method (not $w.Blocked)}}{{template "deploy-form" .}}{{end}}
+    {{if $w.Steps}}<ol class="plan">{{range $w.Steps}}<li><p>{{.Text}}</p>
+      {{if .Command}}{{if hasPrefix "nixplore link create" .Command}}<a class="btn" href="#link">{{icon "link"}} Make an install link</a>{{else}}{{template "cmd" .Command}}{{end}}{{end}}</li>{{end}}</ol>{{end}}
+    {{if and (eq $w.ID "image") .F.Editable}}<form class="row wrap" method="post" action="{{.F.Base}}/do/image"><input type="hidden" name="unit" value="{{.D.P.Unit}}"><input type="hidden" name="release" value="{{.D.Release}}">
+      <select name="format" aria-label="Format">{{range .D.Images}}<option value="{{.ID}}">{{.Title}}</option>{{end}}</select><button class="btn primary"{{if not .Can}} disabled{{end}}>{{icon "archive"}} Build it here</button></form>{{end}}
+    {{if and $w.Changes (not $w.Blocked) .F.Editable}}<form method="post" action="{{.F.Base}}/apply"><input type="hidden" name="changes" value="{{json $w.Changes}}"><input type="hidden" name="back" value="{{$at}}?way={{$w.ID}}"><button class="btn primary">{{icon "check"}} Set it up</button></form>{{end}}
+  </div></details>{{end}}
+
+{{define "deploy-form"}}{{$w := .Way}}{{$at := .D.At}}{{$m := print $w.Method}}<form class="deploy-form" method="post" action="{{$at}}" id="form-{{$w.ID}}" autocomplete="off">
+  <input type="hidden" name="method" value="{{$m}}"><input type="hidden" name="release" value="{{.D.Release}}">
+  {{if or (eq $m "ssh") (eq $m "erase")}}
+  <div class="row wrap top"><div class="field grow"><label for="host-{{$w.ID}}" class="required">Machine</label><input class="block" id="host-{{$w.ID}}" name="host" placeholder="root@192.0.2.10" autocapitalize="none" spellcheck="false" required><div class="hint">{{if .F.Local}}The address, or a name from your SSH configuration.{{else}}An address that this server can reach. The SSH key of your account is in <a href="/settings#ssh">the settings</a>.{{end}}</div></div>
+    <div class="field"><label for="port-{{$w.ID}}">Port</label><input type="number" id="port-{{$w.ID}}" name="port" min="1" max="65535" placeholder="22"></div></div>
+  <details class="more mb"><summary>Passwords, if the machine asks for them</summary><div class="cols half mt-sm">
+    <div class="field"><label for="ssh-password-{{$w.ID}}">SSH password</label><input class="block" type="password" id="ssh-password-{{$w.ID}}" name="ssh_password" autocomplete="off"><div class="hint">Not needed with an SSH key.</div></div>
+    {{if eq $m "ssh"}}<div class="field"><label for="sudo-password-{{$w.ID}}">sudo password</label><input class="block" type="password" id="sudo-password-{{$w.ID}}" name="sudo_password" autocomplete="off"><div class="hint">When you log in with another account than root.</div></div>{{end}}</div>
+    <p class="muted small">They are used once and never stored.</p></details>
+  {{end}}
+  {{if and (eq $m "this-machine") (has $w.Needs "sudo_password")}}<div class="field"><label for="sudo-here">Your password, for sudo</label><input type="password" id="sudo-here" name="sudo_password" autocomplete="off"><div class="hint">It is used once and never stored.</div></div>{{end}}
+  {{if and (ne $m "erase") (ne $m "vm") (eq (print .D.Kind) "nixos")}}<fieldset class="field"><legend>When?</legend><div class="choices compact-choices">
+    <label class="choice"><input type="radio" name="action" value="switch" checked><span><b>Now</b><small>And after every start</small></span></label>
+    <label class="choice"><input type="radio" name="action" value="boot"><span><b>From the next start on</b><small>Good for new kernels and drivers</small></span></label>
+    <label class="choice"><input type="radio" name="action" value="test"><span><b>Until the next start</b><small>To try something risky</small></span></label>
+    <label class="choice"><input type="radio" name="action" value="dry-run"><span><b>Only show the changes</b><small>Builds it, but changes nothing</small></span></label></div></fieldset>
+  {{else if and (ne $m "erase") (ne $m "vm") (ne (print .D.Kind) "package")}}<label class="check mb"><input type="checkbox" name="action" value="dry-run"><span>Only show what would change</span></label>{{end}}
+  {{if eq $m "ssh"}}<details class="more mb"><summary>More settings</summary><div class="mt-sm">
+    <div class="field"><label for="build-on">Where to build</label><select id="build-on" name="build_on"><option value="auto">Wherever it is possible</option><option value="here">{{if .F.Local}}On this computer{{else}}On the server of nixplore{{end}}</option><option value="there">On the machine itself</option></select></div>
+    {{if eq (print .D.Kind) "nixos"}}<label class="check mb-sm"><input type="checkbox" name="no_rollback" value="1"><span>Keep the new configuration even when the machine cannot be reached any more</span></label>
+    <label class="check"><input type="checkbox" name="force" value="1"><span>Switch although the disks of the machine do not fit the configuration</span></label>{{end}}</div></details>{{end}}
+  {{if eq $m "erase"}}<div id="machine"></div><button type="button" class="btn primary" hx-post="{{$at}}/look" hx-target="#machine" hx-include="closest form" hx-swap="innerHTML"{{if not .Can}} disabled{{end}}>{{icon "search"}} Look at the machine</button> <span class="muted small">Nothing is changed before you confirm.</span>
+  {{else}}<div class="row wrap"><button class="btn primary"{{if not .Can}} disabled{{end}}>{{icon "rocket"}} {{if eq $m "vm"}}Build and start it{{else if eq $m "ssh"}}Deploy{{else if eq (print .D.Kind) "package"}}Install{{else}}Use it here{{end}}</button>
+  {{if eq $m "ssh"}}<button type="button" class="btn" hx-post="{{$at}}/look" hx-target="#look" hx-include="closest form" hx-swap="innerHTML">{{icon "search"}} Look at the machine first</button>{{end}}</div>{{if eq $m "ssh"}}<div id="look"></div>{{end}}{{end}}
+</form>{{end}}
+
+{{/* deploy-machine: M (facts), Host, Password; Erase, Disks, Passphrase */}}
+{{define "deploy-machine"}}<div class="box-inset stack-sm">
+  <dl class="facts"><dt>Name</dt><dd><b>{{.M.Host}}</b></dd><dt>System</dt><dd>{{.M.Name}}{{if .M.Installer}} (live system){{end}}, {{.M.System}}</dd>
+    <dt>Memory</dt><dd>{{gib .M.MemoryMiB}}</dd>{{with .M.Firmware}}<dt>Starts with</dt><dd>{{if eq . "uefi"}}UEFI{{else}}a legacy BIOS{{end}}</dd>{{end}}
+    <dt>Nix</dt><dd>{{if .M.NixVersion}}{{.M.NixVersion}}{{else}}not installed yet{{end}}</dd>
+    <dt>Logged in as</dt><dd>{{.M.User}}{{if eq (print .M.Sudo) "none"}}, without administrator rights{{else if .Password}}, sudo asks for a password{{end}}</dd>
+    {{if .M.Disks}}<dt>Disks</dt><dd>{{range .M.Disks}}<div><span class="mono">{{.Path}}</span> {{size .Bytes}} <span class="muted">{{.Model}}</span></div>{{end}}</dd>{{end}}</dl>
+  {{if .Erase}}
+  {{range .Disks}}{{$t := .}}<div class="field"><label for="disk-{{.Name}}">{{if eq .Name "main"}}Install NixOS on{{else}}Use as {{.Name}}{{end}}</label><select class="block" id="disk-{{.Name}}" name="disk.{{.Name}}" required>{{if not .Chosen}}<option value="">Choose a disk, the configuration names {{.Device}}</option>{{end}}{{range $.M.Disks}}<option value="{{.Path}}"{{if eq .Path $t.Chosen}} selected{{end}}>{{.Path}}, {{size .Bytes}} {{.Model}}</option>{{end}}</select></div>{{end}}
+  {{if .Passphrase}}<div class="cols half"><div class="field"><label for="passphrase" class="required">Passphrase for the encrypted disk</label><input class="block" type="password" id="passphrase" name="passphrase" autocomplete="new-password" required></div><div class="field"><label for="passphrase-again" class="required">Again</label><input class="block" type="password" id="passphrase-again" name="passphrase_again" autocomplete="new-password" required></div></div>{{end}}
+  <div class="field"><label for="confirm" class="required">Everything on {{.M.Host}} will be deleted. Type <code>{{.Host}}</code> to confirm</label><input class="block" id="confirm" name="confirm" autocomplete="off" autocapitalize="none" spellcheck="false" required></div>
+  <button class="btn red">{{icon "alert"}} Erase it and install NixOS</button>
+  {{end}}</div>{{end}}
+
+{{define "deploy-links"}}<div id="links"{{if .Active}} hx-get="{{.At}}/links" hx-trigger="every 5s" hx-swap="outerHTML" hx-indicator="#links"{{end}}>{{template "deploy-link-rows" .}}</div>{{end}}
+
+{{define "deploy-link-rows"}}{{range .Links}}<div class="box-row">
+  {{if eq .State "new"}}{{icon "clock" "muted"}}{{else}}{{template "status-icon" .State}}{{end}}
+  <div class="grow"><div><b>{{.Unit}}</b> <span class="muted small">{{if .Release}}v{{.Release}} · {{end}}#{{.ID}} · {{until .Expires}}</span></div>
+    <div class="muted small break">{{if eq .State "new"}}Not used yet{{else}}{{.Message}}{{with .Machine}} · from {{.}}{{end}} · {{ago .Updated}}{{end}}</div></div>
+  <button type="button" class="btn sm red" hx-post="{{$.At}}/revoke" hx-vals='{"id": {{.ID}}}' hx-target="#links" hx-swap="outerHTML">Revoke</button></div>{{end}}{{end}}
+
+{{define "deploy-new-link"}}<div class="flash success-box">{{icon "check-circle"}}<div class="grow stack-sm"><p class="strong">Run this on the machine. It is shown only once.</p>{{template "cmd" .New.Command}}
+  {{with .New.Note}}<p class="muted">{{.}}</p>{{end}}</div></div>
+<div id="links" hx-swap-oob="true"{{if .Links.Active}} hx-get="{{.Links.At}}/links" hx-trigger="every 5s" hx-swap="outerHTML" hx-indicator="#links"{{end}}>{{template "deploy-link-rows" .Links}}</div>{{end}}

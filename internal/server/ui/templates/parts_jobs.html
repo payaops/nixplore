@@ -1,0 +1,48 @@
+{{/* job: everything about a job. It is drawn again when the job ends. */}}
+{{define "job"}}<div id="job" class="stack">
+  <div class="title">
+    <h1 class="row">{{template "status-icon" .Status}} {{.Title}}</h1>
+    <span class="end row">
+      {{if .Status.Done}}<span class="muted small">{{ago .Finished}}</span>{{else}}<form method="post" action="/jobs/{{.ID}}/cancel"><button class="btn sm red">{{icon "stop"}} Cancel</button></form>{{end}}
+    </span>
+  </div>
+  {{if .Problem}}<div class="flash error" role="alert">{{icon "alert"}}<div class="grow stack-sm"><p class="strong">{{upper .Problem.Message}}</p>{{template "problem-details" .Problem}}</div></div>{{end}}
+  {{if and .Status.Done (not .Problem)}}{{template "job-result" .}}{{end}}
+  <div class="box">
+    <div class="box-head"><h2 class="grow">Steps</h2><span class="muted small">{{with .Flake}}<a href="/{{.}}">{{.}}</a> · {{end}}Job #{{.ID}}{{if not .Started.IsZero}} · started {{ago .Started}}{{end}}</span></div>
+    {{range .Steps}}<details class="job-step" id="step-{{.ID}}"{{if .Open}} open{{end}}>
+      {{template "job-step-head" .Step}}
+      {{if .More}}<p class="muted small log-note">{{.More}} earlier lines are not shown. <code>nixplore job show {{$.ID}} --tail -1</code> prints everything.</p>{{end}}
+      <div class="log" id="log-{{.ID}}"{{if eq (print .Status) "running"}} data-follow{{end}}>{{range .Log}}<div>{{.Text}}</div>{{end}}</div>
+    </details>{{else}}<div class="box-row muted">Waiting for another job to finish.</div>{{end}}
+  </div>
+  {{if not .Status.Done}}{{template "job-poll" .JobView}}{{end}}
+</div>{{end}}
+
+{{define "job-poll"}}<div id="poll" hx-get="/jobs/{{.ID}}/more?from={{.Next}}&amp;steps={{len .Job.Steps}}" hx-trigger="load delay:900ms" hx-target="this" hx-swap="outerHTML" hx-indicator="#poll"></div>{{end}}
+
+{{define "job-step-head"}}<summary id="head-{{.ID}}" data-status="{{.Status}}">{{template "status-icon" .Status}}<span class="grow">{{.Title}}{{with .Note}} <span class="muted small break">{{.}}</span>{{end}}</span><span class="muted small nowrap">{{seconds .Seconds}}</span>{{icon "chevron-right" "chev"}}</summary>{{end}}
+
+{{/* job-more: Job, Steps, Logs. Everything but the first element is swapped out of band. */}}
+{{define "job-more"}}{{template "job-poll" .Job}}
+{{range .Steps}}<summary id="head-{{.ID}}" data-status="{{.Status}}" hx-swap-oob="true">{{template "status-icon" .Status}}<span class="grow">{{.Title}}{{with .Note}} <span class="muted small break">{{.}}</span>{{end}}</span><span class="muted small nowrap">{{seconds .Seconds}}</span>{{icon "chevron-right" "chev"}}</summary>
+{{with index $.Logs .ID}}<div hx-swap-oob="beforeend:#log-{{(index . 0).Step}}">{{range .}}<div>{{.Text}}</div>{{end}}</div>{{end}}{{end}}{{end}}
+
+{{define "job-result"}}
+  {{with .Release}}<div class="flash success-box">{{icon "check-circle"}}<div class="grow"><p class="strong">Version v{{.Number}} is ready.</p><p>Its code and lock file are saved. <a href="/{{$.Flake}}/releases/{{.Number}}">See the release</a>, <a href="/{{$.Flake}}/deploy?release=v{{.Number}}">deploy it</a> or <a href="/{{$.Flake}}/archive/v{{.Number}}.tar.gz" hx-boost="false">download it</a>.</p></div></div>{{end}}
+  {{with .Check}}{{template "unit-results" .Units}}{{end}}
+  {{with .Image}}<div class="box"><div class="box-head"><h2>The image is ready</h2></div>
+    {{range .Files}}<div class="box-row">{{icon "archive"}}<div class="grow"><a class="strong break" href="{{.URL}}" hx-boost="false" download>{{base .Path}}</a><div class="small muted">{{printf "%.0f" .MiB}} MiB</div></div><a class="btn sm" href="{{.URL}}" hx-boost="false" download>{{icon "download"}} Download</a></div>{{end}}
+    <div class="box-foot small muted break">On the server: {{.Out}}</div></div>{{end}}
+  {{with .Deployment}}<div class="flash success-box">{{icon "check-circle"}}<div class="grow"><p class="strong">{{.Unit}} {{.Release}} is in use{{with .Host}} on {{.}}{{end}}.</p>{{with .Note}}<div class="markdown">{{md .}}</div>{{end}}</div></div>{{end}}
+  {{with .Text}}<div class="flash success-box">{{icon "check-circle"}}<div class="grow markdown">{{md .}}</div></div>{{end}}
+{{end}}
+
+{{/* unit-results: what a check found out about each unit */}}
+{{define "unit-results"}}{{if .}}<div class="box"><div class="box-head"><h2>Results</h2></div>
+  {{range .}}<div class="box-row top">{{icon "check-circle-fill" "success"}}<div class="grow">
+    <div class="row wrap"><b>{{.Unit}}</b>{{if .Verified}}<span class="label green">{{icon "verified"}} verified</span>{{end}}{{if .SizeMiB}}<span class="muted small">{{printf "%.0f" .SizeMiB}} MiB with everything it needs</span>{{end}}</div>
+    {{with .Out}}<div class="mono small muted break">{{.}}</div>{{end}}
+    {{range .Warnings}}<div class="small attention">{{icon "alert"}} {{.}}</div>{{end}}
+  </div></div>{{end}}
+</div>{{end}}{{end}}

@@ -1,0 +1,51 @@
+{{define "main"}}{{$me := .Data.Me}}
+<h1 class="mb">Settings</h1>
+<div class="cols menu">
+<nav class="sticky" aria-label="Settings"><ul class="menu-list across">
+  <li><a href="#account" hx-boost="false">{{icon "person"}} Account</a></li>
+  <li><a href="#tokens" hx-boost="false">{{icon "key"}} Access tokens</a></li>
+  {{if .Data.Users}}<li><a href="#users" hx-boost="false">{{icon "people"}} People</a></li>{{end}}
+  <li><a href="#index" hx-boost="false">{{icon "database"}} Search index</a></li>
+  <li><a href="#server" hx-boost="false">{{icon "server"}} Server</a></li>
+</ul></nav>
+<div class="stack">
+  <section class="box" id="account">
+    <div class="box-head"><h2>Account</h2></div>
+    <form class="box-body" method="post" action="/settings/git">
+      <p class="muted">You are <b>{{$me.Name}}</b>{{if .Accounts}}, {{if eq (print $me.Role) "admin"}}an administrator{{else if eq (print $me.Role) "builder"}}a builder: you can run Nix on this server{{else}}a member: you can edit and share flakes, but not run Nix on this server{{end}}{{end}}. Releases are git commits with this name:</p>
+      <div class="cols half"><div class="field"><label for="git_name">Name in commits</label><input class="block" id="git_name" name="git_name" value="{{$me.GitName}}" placeholder="{{$me.Name}}"></div>
+      <div class="field"><label for="git_email">Email in commits</label><input class="block" id="git_email" name="git_email" type="email" value="{{$me.GitEmail}}" placeholder="Not shown when it is empty"></div></div>
+      <button class="btn">Save</button>
+    </form>
+    {{if .Accounts}}<form class="box-foot" method="post" action="/settings/password">
+      <p class="strong">Change the password</p>
+      <div class="inline-form"><input type="password" name="old_password" placeholder="Old password" aria-label="Old password" autocomplete="current-password" required><input type="password" name="password" placeholder="New password" aria-label="New password" autocomplete="new-password" minlength="10" required><input type="password" name="again" placeholder="New password again" aria-label="New password again" autocomplete="new-password" minlength="10" required><button class="btn">Change</button></div>
+    </form>{{end}}
+  </section>
+  <section class="box" id="tokens">
+    <div class="box-head"><h2>Access tokens</h2></div>
+    <div class="box-body"><p class="muted">Programs use a token instead of a password: the command line on other computers, agents, git and Nix. Give each one its own token with as few rights as possible.</p>
+      <form class="inline-form" method="post" action="/settings/token"><input name="name" placeholder="What is it for?" aria-label="Name of the token" required>
+        <select name="scope" aria-label="Rights"><option value="read">Read only</option><option value="write" selected>Read and edit</option><option value="build">Edit, build and deploy</option><option value="admin">Everything</option></select>
+        <button class="btn primary">Create a token</button></form></div>
+    {{range .Data.Tokens}}<div class="box-row">{{icon "key" "muted"}}<div class="grow"><b>{{.Name}}</b> <span class="label">{{.Scope}}</span><div class="small muted">Created {{ago .Created}}, last used {{ago .Used}}</div></div>
+      <form method="post" action="/settings/token-revoke"><input type="hidden" name="id" value="{{.ID}}"><button class="btn sm red">Revoke</button></form></div>{{end}}
+  </section>
+  {{if .Data.Users}}<section class="box" id="users">
+    <div class="box-head"><h2>People</h2></div>
+    {{range .Data.Users}}<div class="box-row"><span class="avatar sm">{{slice .Name 0 1}}</span><div class="grow"><b>{{.Name}}</b><div class="small muted">Since {{date .Created}}</div></div>
+      {{if ne .Name $me.Name}}<form class="row" method="post" action="/settings/user-role"><input type="hidden" name="name" value="{{.Name}}"><select name="role" aria-label="Role of {{.Name}}">{{$u := .}}{{range $.Data.Roles}}<option{{if eq . $u.Role}} selected{{end}}>{{.}}</option>{{end}}</select><button class="btn sm">Change</button></form>
+      <details class="dropdown"><summary class="btn sm red">Delete</summary><form class="drop pad" method="post" action="/settings/user-delete"><input type="hidden" name="name" value="{{.Name}}"><p>This deletes the account and all of its flakes. Type <b>{{.Name}}</b> to confirm.</p><div class="row"><input name="confirm" aria-label="Name" autocomplete="off" required><button class="btn sm red">Delete</button></div></form></details>{{else}}<span class="label">{{.Role}}</span>{{end}}</div>{{end}}
+    <form class="box-foot inline-form" method="post" action="/settings/user"><input name="name" placeholder="Name" aria-label="Name" autocapitalize="none" autocomplete="off" required><input type="password" name="password" placeholder="Password, made up when empty" aria-label="Password" autocomplete="new-password" minlength="10"><select name="role" aria-label="Role"><option value="member">member: edits and shares</option><option value="builder" selected>builder: also runs Nix</option><option value="admin">admin: also manages people</option></select><button class="btn">Add</button></form>
+  </section>{{end}}
+  <section class="box" id="index">
+    <div class="box-head"><h2 class="grow">Search index</h2>{{if .Can "admin"}}<form method="post" action="/settings/index"><button class="btn sm">{{icon "sync"}} Refresh now</button></form>{{end}}</div>
+    {{if .Data.Index.Sources}}<table class="data"><tr><th>Source</th><th>Release</th><th>Entries</th><th>Updated</th></tr>
+    {{range .Data.Index.Sources}}<tr><td>{{sourceTitle .ID}}</td><td>{{.Release}}</td><td>{{.Count}}</td><td>{{if .Error}}<span class="danger">{{.Error}}</span>{{else}}{{ago .Synced}}{{end}}</td></tr>{{end}}</table>
+    {{else}}<div class="box-body muted">Nothing is indexed yet. nixplore downloads the index in the background when it starts.</div>{{end}}
+  </section>
+  <section class="box" id="server">
+    <div class="box-head"><h2>Server</h2></div>
+    <div class="box-body"><dl class="facts"><dt>nixplore</dt><dd>{{$me.Version}}</dd><dt>Nix</dt><dd>{{with $me.Nix}}{{.}}{{else}}<span class="attention">not installed: checks beyond the first step, builds and deployments are not possible</span>{{end}}</dd><dt>Address</dt><dd>{{.Data.Base}}</dd></dl></div>
+  </section>
+</div></div>{{end}}

@@ -1,0 +1,11 @@
+{{define "main"}}<div class="stack">
+  <h1 class="center">Welcome to nixplore</h1>
+  <p class="muted center">Create the first account. It manages this server.</p>
+  {{with .Data.Error}}<div class="flash error" role="alert">{{icon "alert"}}<p class="grow">{{upper .}}</p></div>{{end}}
+  <form class="box box-body" method="post" action="/setup" hx-boost="false">
+    <input type="hidden" name="key" value="{{.Data.Key}}">
+    <div class="field"><label for="name">Name</label><input class="block" id="name" name="name" value="{{.Data.Name}}" autocomplete="username" autocapitalize="none" required autofocus><div class="hint">Lowercase letters, digits, dashes and underscores.</div></div>
+    <div class="field"><label for="password">Password</label><input class="block" id="password" type="password" name="password" autocomplete="new-password" minlength="10" required><div class="hint">At least 10 characters.</div></div>
+    <button class="btn primary block">Create the account</button>
+  </form>
+</div>{{end}}

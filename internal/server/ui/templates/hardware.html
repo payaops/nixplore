@@ -1,0 +1,8 @@
+{{define "main"}}<h1>Hardware profiles</h1>
+<p class="lead">Tuned settings for laptops, boards and other machines from <a href="https://github.com/NixOS/nixos-hardware" rel="noopener noreferrer" target="_blank">nixos-hardware</a>. Without a profile, the installer still detects your hardware.</p>
+<form class="row mb" action="/hardware"><input class="grow" type="search" name="q" value="{{.Data.Filter}}" placeholder="Search a model, such as thinkpad x1 or raspberry pi" aria-label="Search a model" autofocus><button class="btn">Search</button></form>
+{{if .Data.Missing}}<div class="flash warn">{{icon "database"}}<p class="grow">{{upper .Data.Missing}}</p></div>{{end}}
+{{if .Me}}{{if not .Data.Targets}}<p class="muted">To use a profile you need a NixOS configuration. <a href="/new">Make one</a>, the wizards ask for the model too.</p>{{end}}{{end}}
+{{range .Data.Vendors}}<div class="box"><div class="box-head"><h2 class="grow">{{upper .Name}}</h2><span class="counter">{{len .Profiles}}</span></div>
+{{range .Profiles}}<div class="box-row"><div class="grow"><b>{{.Title}}</b><div class="mono small muted break">{{.Attr}}</div></div>{{if $.Data.Targets}}<details class="dropdown"><summary class="btn sm">{{icon "plus"}} Add</summary><div class="drop pad">{{template "add-to" dict "What" "hardware" "Name" .Attr "Targets" $.Data.Targets "Label" "Add"}}</div></details>{{end}}</div>{{end}}</div>
+{{else}}{{if not .Data.Missing}}{{template "blank" dict "icon" "cpu" "title" "No profile matches" "text" "Try the name of the vendor or a part of the model."}}{{end}}{{end}}{{end}}

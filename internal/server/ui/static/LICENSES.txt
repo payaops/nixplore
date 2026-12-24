@@ -1,0 +1,2 @@
+htmx.min.js: htmx 2.0.11, https://htmx.org, Zero-Clause BSD
+The icons are Octicons 19.44.0, https://primer.style/octicons, MIT License, Copyright (c) 2026 GitHub Inc.

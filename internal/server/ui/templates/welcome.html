@@ -1,0 +1,11 @@
+{{define "main"}}
+<div class="hero">
+  <img src="/static/icon.svg" alt="" width="72" height="72">
+  <h1>Build with Nix, without learning it first</h1>
+  <p class="lead">Put together systems, home folders, development shells, images and packages in the browser. Everything becomes plain Nix code that you can read, keep and use anywhere.</p>
+  <form class="hero-search" action="/packages" role="search"><input type="search" name="q" placeholder="Search packages and options, such as firefox" aria-label="Search packages and options"><button class="btn primary">{{icon "search"}} Search</button></form>
+  <p class="row wrap center-row"><a class="btn" href="/login">{{icon "sign-in"}} Log in to make something</a><a class="btn" href="/flakes">{{icon "repo"}} Look at published flakes</a></p>
+</div>
+{{range .Data.Groups}}<h2 class="mt mb-sm">{{.Title}}</h2><div class="grid">{{range .Cards}}<div class="card"><span class="row">{{icon .Icon}} {{.Title}}</span><span class="muted">{{.Summary}}</span></div>{{end}}</div>{{end}}
+{{if .Data.Published}}<h2 class="mt mb-sm">Published on this server</h2><div class="box">{{range .Data.Published}}{{template "flake-row" .}}{{end}}</div>{{end}}
+{{end}}

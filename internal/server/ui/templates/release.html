@@ -1,0 +1,13 @@
+{{define "main"}}{{$f := .Data.F}}{{$r := .Data.R}}{{template "flake-head" $f}}
+<div class="title"><h2 class="row">{{icon "tag"}} {{$r.Tag}}</h2>{{if eq $r.Number $f.Releases}}<span class="label green">Latest</span>{{end}}<span class="muted small">{{date $r.Created}} · commit <span class="mono">{{short $r.Commit}}</span></span>
+  <span class="end row wrap"><a class="btn sm" href="{{$f.Base}}/code?release={{$r.Tag}}">{{icon "code"}} Code</a><a class="btn sm" href="{{$f.Base}}/archive/{{$r.Tag}}.tar.gz" hx-boost="false">{{icon "download"}} tar.gz</a><a class="btn sm" href="{{$f.Base}}/archive/{{$r.Tag}}.zip" hx-boost="false">{{icon "download"}} zip</a><a class="btn sm primary" href="{{$f.Base}}/deploy?release={{$r.Tag}}">{{icon "rocket"}} Deploy</a></span></div>
+<div class="cols side"><div class="stack">
+  {{if $r.Notes}}<div class="box box-body markdown">{{md $r.Notes}}</div>{{end}}
+  <div class="box"><div class="box-head"><h2>Use it</h2></div>{{range $r.Commands}}<div class="box-row top"><div class="grow stack-sm"><b>{{.Unit}}</b>{{template "cmd" .Command}}</div></div>{{end}}<div class="box-foot stack-sm"><p class="muted small">Address of this release for Nix, it never changes:</p>{{template "cmd" $r.URL}}{{with $f.Access.Note}}<p class="muted small">{{.}}</p>{{end}}</div></div>
+  {{template "unit-results" $r.Results}}
+  <div class="box"><div class="box-head"><h2>Changes</h2></div>{{if .Data.Diff}}{{template "diff" .Data.Diff}}{{else}}<div class="box-body muted">The code did not change, only the lock file.</div>{{end}}</div>
+</div><aside class="stack">
+  {{if $r.Inputs}}<div><h3 class="mb-sm">Inputs that changed</h3>{{range $r.Inputs}}<div class="mb-sm"><b>{{.Name}}</b><div class="small muted mono break">{{if .From}}{{.From}} → {{end}}{{if .To}}{{.To}}{{else}}removed{{end}}</div></div>{{end}}</div>{{end}}
+  {{if and $f.Editable .Data.Systems}}<form class="box" method="post" action="{{$f.Base}}/do/image"><div class="box-head"><h2>Build an image</h2></div><div class="box-body stack-sm"><input type="hidden" name="release" value="{{$r.Tag}}">
+    <select class="block" name="unit" aria-label="System">{{range .Data.Systems}}<option>{{.}}</option>{{end}}</select><select class="block" name="format" aria-label="Format">{{range .Data.Images}}<option value="{{.ID}}">{{.Title}}</option>{{end}}</select><button class="btn block"{{if not (.Can "build")}} disabled{{end}}>{{icon "archive"}} Build</button></div></form>{{end}}
+</aside></div>{{end}}

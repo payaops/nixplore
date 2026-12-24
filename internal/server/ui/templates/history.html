@@ -1,0 +1,5 @@
+{{define "main"}}{{$f := .Data.F}}{{template "flake-head" $f}}
+<div class="box"><div class="box-head"><h2>Every change, the latest first</h2></div>
+{{range .Data.H.Changes}}<div class="box-row">{{icon "git-commit" "muted"}}<div class="grow"><div class="pre break">{{.Summary}}</div><div class="small muted">Version {{.Rev}} · {{ago .Created}}</div></div>
+{{if eq .Rev $.Data.H.Rev}}<span class="label green">Now</span>{{else}}<form method="post" action="{{$f.Base}}/do/restore"><input type="hidden" name="rev" value="{{.Rev}}"><button class="btn sm">{{icon "undo"}} Go back to this</button></form>{{end}}</div>{{end}}</div>
+<p class="muted small mt">Going back is a new change, so you can undo that too.</p>{{end}}
