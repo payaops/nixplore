@@ -2,8 +2,20 @@
 {
   name = "nixplore";
 
-  nodes.server = {
+  nodes.server = { pkgs, ... }: {
     imports = [ ./module.nix ];
+    virtualisation = {
+      cores = 2;
+      memorySize = 4096;
+      diskSize = 4096;
+    };
+    # An address that is not private, like the one of a server on the internet.
+    networking.interfaces.eth1.ipv4.addresses = [
+      {
+        address = "203.0.113.1";
+        prefixLength = 24;
+      }
+    ];
     services.nixplore = {
       enable = true;
       listen = "0.0.0.0:7474";
@@ -13,7 +25,15 @@
         name = "ada";
         passwordFile = "/etc/nixplore-password";
       };
+      builds = {
+        on = "vm";
+        ownNetwork = true;
+        memory = 1024;
+        cores = 1;
+        disk = 2;
+      };
     };
+    environment.systemPackages = [ pkgs.nftables ];
     environment.etc."nixplore-password".text = "correct horse battery";
     nix.settings.experimental-features = [
       "nix-command"
@@ -28,9 +48,20 @@
         pkgs.git
         (pkgs.callPackage ./package.nix { })
       ];
+      networking.interfaces.eth1.ipv4.addresses = [
+        {
+          address = "203.0.113.2";
+          prefixLength = 24;
+        }
+      ];
+      networking.firewall.allowedTCPPorts = [ 80 ];
+      services.nginx = {
+        enable = true;
+        virtualHosts.default.locations."/".return = "200 hello";
+      };
     };
 
-  testScript = ''
+  testScript = { nodes, ... }: ''
     import json
 
     start_all()
@@ -52,6 +83,40 @@
         assert "hello" in client.succeed("nixplore code tools shells/default/default.nix")
         client.succeed("nixplore share tools public")
         client.succeed("curl -fsS http://server:7474/ada/tools | grep -q tools")
+
+    with subtest("the network for builds leads to the internet only"):
+        server.succeed("systemctl start nixplore-build-network.service")
+        client.wait_for_open_port(80)
+        private = "${nodes.client.networking.primaryIPAddress}"
+        curl = "curl -fsS -o /dev/null --max-time 5 "
+        inside = "ip netns exec nixplore-build " + curl
+        server.succeed(inside + "http://203.0.113.2/")
+        for url in [
+            f"http://{private}/",
+            "http://203.0.113.1:7474/healthz",
+            "http://127.0.0.1:7474/healthz",
+        ]:
+            server.succeed(curl + url)
+            server.fail(inside + url)
+        server.fail(inside + "http://10.231.77.1:7474/healthz")
+        # The rules inside do not depend on those of the server.
+        server.succeed("nft delete chain inet nixplore_build forward")
+        server.succeed(inside + "http://203.0.113.2/")
+        server.fail(inside + f"http://{private}/")
+        server.succeed("systemctl restart nixplore-build-network.service")
+        server.succeed(inside + "http://203.0.113.2/")
+
+    with subtest("a machine for a build starts and goes away"):
+        server.succeed("install -d -o nixplore /tmp/k")
+        server.succeed("runuser -u nixplore -- ssh-keygen -q -t ed25519 -N ''' -f /tmp/k/key")
+        ssh = (
+            "runuser -u nixplore -- ssh -i /tmp/k/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "
+            "-o 'ProxyCommand=nixplore build-machine --connect /run/nixplore-build.sock --key /tmp/k/key.pub' root@build-machine "
+        )
+        assert "build-machine" in server.succeed(ssh + "'hostname && nix --version'", timeout=600)
+        server.wait_until_succeeds("test -z \"$(systemctl list-units --no-legend 'nixplore-build@*')\"", timeout=60)
+        # Others cannot start one.
+        server.fail("runuser -u nobody -- nixplore build-machine --connect /run/nixplore-build.sock --key /etc/hostname </dev/null")
 
     # The data of the service is private.
     server.succeed("test $(stat -c %a /var/lib/nixplore) = 700")

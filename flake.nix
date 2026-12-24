@@ -22,6 +22,8 @@
         // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           # The virtual machine for builds, see services.nixplore.builds.
           build-machine = (pkgs.nixos [ ./nix/machine.nix ]).config.system.build.buildMachine;
+          # The units that start it, for systems other than NixOS.
+          build-service = pkgs.callPackage ./nix/build-service.nix { };
         }
       );
 
