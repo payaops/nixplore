@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"nixplore/internal/mail"
 	"nixplore/internal/secret"
 	"nixplore/internal/store"
 )
@@ -88,8 +89,12 @@ type AccountRequest struct {
 
 // UpdateAccount changes the current account.
 func (a *App) UpdateAccount(ctx context.Context, in AccountRequest) (*store.User, error) {
-	u := *ActorFrom(ctx).User
+	x := ActorFrom(ctx)
+	u := *x.User
 	if in.Password != "" {
+		if u.Password == "" && x.Scope != store.AdminScope {
+			return nil, problem(Forbidden, "this access token is limited to %q, but a password gives access to the whole account. Set it on the website", x.Scope)
+		}
 		if u.Password != "" && !secret.CheckPassword(in.OldPassword, u.Password) {
 			return nil, &Problem{Code: Invalid, Message: "the old password is wrong", Fields: map[string]string{"old_password": "wrong"}}
 		}
@@ -111,7 +116,12 @@ func (a *App) UpdateAccount(ctx context.Context, in AccountRequest) (*store.User
 		}
 		u.GitEmail = in.GitEmail
 	}
-	return &u, a.Store.UpdateUser(ctx, &u)
+	if err := a.Store.UpdateUser(ctx, &u); err != nil || in.Password == "" {
+		return &u, err
+	}
+	// Whoever knew the old password is logged out. The website starts a new
+	// session for the browser that changed it.
+	return &u, a.Store.DeleteSessions(ctx, u.ID, "")
 }
 
 // TokenList lists tokens.
@@ -186,6 +196,7 @@ func (a *App) ListUsers(ctx context.Context, _ none) (*UserList, error) {
 type UserRequest struct {
 	Name     string     `json:"name" jsonschema:"lowercase letters, digits, dashes and underscores"`
 	Role     store.Role `json:"role,omitempty" jsonschema:"member: edits and shares flakes; builder (default): also runs Nix on the server; admin: also manages accounts"`
+	Email    string     `json:"email,omitempty" jsonschema:"address for logging in with a link, when the server sends messages; also finds the account when the person logs in with GitHub"`
 	Password string     `json:"password,omitempty" jsonschema:"at least 10 characters; made up when it is missing"`
 }
 
@@ -206,6 +217,9 @@ func (a *App) CreateUser(ctx context.Context, in UserRequest) (*UserResult, erro
 	if !slices.Contains(store.Roles, in.Role) {
 		return nil, problem(Invalid, "role must be member, builder or admin")
 	}
+	if err := a.checkEmail(ctx, &in, 0); err != nil {
+		return nil, err
+	}
 	shown := ""
 	if in.Password == "" {
 		in.Password = secret.Token("")[:20]
@@ -222,7 +236,33 @@ func (a *App) CreateUser(ctx context.Context, in UserRequest) (*UserResult, erro
 	if errors.Is(err, store.ErrExists) {
 		return nil, &Problem{Code: Conflict, Message: "the name " + in.Name + " is taken", Fields: map[string]string{"name": "taken"}}
 	}
+	if err == nil && in.Email != "" {
+		u.Email = in.Email
+		if err := a.Store.UpdateUser(ctx, u); err != nil {
+			return nil, errors.Join(emailTaken(err), a.Store.DeleteUser(ctx, u.ID))
+		}
+	}
 	return &UserResult{u, shown}, err
+}
+
+// checkEmail puts the address of an account into its normal form and makes
+// sure that no other account has it.
+func (a *App) checkEmail(ctx context.Context, in *UserRequest, id int64) error {
+	if in.Email == "" {
+		return nil
+	}
+	var ok bool
+	if in.Email, ok = mail.Normal(in.Email); !ok {
+		return errBadEmail
+	}
+	u, err := a.Store.UserByEmail(ctx, in.Email)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err == nil && u.ID != id {
+		return emailTaken(store.ErrExists)
+	}
+	return err
 }
 
 func (a *App) user(ctx context.Context, name string) (*store.User, error) {
@@ -253,6 +293,12 @@ func (a *App) UpdateUser(ctx context.Context, in UserRequest) (*store.User, erro
 	if err != nil {
 		return nil, err
 	}
+	if err := a.checkEmail(ctx, &in, u.ID); err != nil {
+		return nil, err
+	}
+	if in.Email != "" {
+		u.Email = in.Email
+	}
 	if in.Role != "" && in.Role != u.Role {
 		if !slices.Contains(store.Roles, in.Role) {
 			return nil, problem(Invalid, "role must be member, builder or admin")
@@ -275,7 +321,7 @@ func (a *App) UpdateUser(ctx context.Context, in UserRequest) (*store.User, erro
 			return nil, err
 		}
 	}
-	return u, a.Store.UpdateUser(ctx, u)
+	return u, emailTaken(a.Store.UpdateUser(ctx, u))
 }
 
 // UserRef names an account.
@@ -318,7 +364,12 @@ var unknownUser = sync.OnceValue(func() string {
 
 // Login checks a password and returns the secret of a new session.
 func (a *App) Login(ctx context.Context, name, password string) (token string, lifetime time.Duration, err error) {
-	u, err := a.Store.User(ctx, strings.ToLower(strings.TrimSpace(name)))
+	name = strings.ToLower(strings.TrimSpace(name))
+	find := a.Store.User
+	if strings.Contains(name, "@") {
+		find = a.Store.UserByEmail
+	}
+	u, err := find(ctx, name)
 	hash := unknownUser()
 	if err == nil && u.Password != "" {
 		hash = u.Password

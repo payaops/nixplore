@@ -86,6 +86,7 @@ func (s *Store) Releases(ctx context.Context, flake int64) ([]Release, error) {
 type Mirror struct {
 	ID        int64     `json:"id"`
 	URL       string    `json:"url"`
+	Service   string    `json:"service,omitempty" jsonschema:"github, gitlab or codeberg, when it is pushed with the connected account of the owner"`
 	Username  string    `json:"username,omitempty"`
 	Secret    string    `json:"-"` // access token, or private key
 	PublicKey string    `json:"public_key,omitempty" jsonschema:"add this key to the repository with write access"`
@@ -93,21 +94,30 @@ type Mirror struct {
 	Pushed    time.Time `json:"pushed,omitzero"`
 	Release   int       `json:"pushed_release,omitempty"`
 	Error     string    `json:"error,omitempty"`
+	Locked    bool      `json:"-"` // the secret cannot be decrypted
 }
 
-const mirrorColumns = "id, url, username, secret, public_key, auto, pushed, pushed_release, error"
+const mirrorColumns = "id, url, username, secret, public_key, auto, pushed, pushed_release, error, service"
 
-func scanMirror(r scanner) (Mirror, error) {
+func (s *Store) scanMirror(r scanner) (Mirror, error) {
 	var m Mirror
 	var pushed int64
-	err := r.Scan(&m.ID, &m.URL, &m.Username, &m.Secret, &m.PublicKey, &m.Auto, &pushed, &m.Release, &m.Error)
+	err := r.Scan(&m.ID, &m.URL, &m.Username, &m.Secret, &m.PublicKey, &m.Auto, &pushed, &m.Release, &m.Error, &m.Service)
+	if err != nil {
+		return m, translate(err)
+	}
 	m.Pushed = at(pushed)
-	return m, translate(err)
+	m.Secret, err = s.box.Open(m.Secret, m.place())
+	m.Locked = err != nil // the others still work
+	return m, nil
 }
+
+// place ties the secret to the address it is for.
+func (m *Mirror) place() string { return "mirror " + m.URL }
 
 // AddMirror stores a mirror.
 func (s *Store) AddMirror(ctx context.Context, flake int64, m Mirror) (Mirror, error) {
-	r, err := s.db.ExecContext(ctx, "INSERT INTO mirrors(flake_id, url, username, secret, public_key, auto, created) VALUES(?, ?, ?, ?, ?, ?, ?)", flake, m.URL, m.Username, m.Secret, m.PublicKey, m.Auto, now())
+	r, err := s.db.ExecContext(ctx, "INSERT INTO mirrors(flake_id, url, username, secret, public_key, auto, service, created) VALUES(?, ?, ?, ?, ?, ?, ?, ?)", flake, m.URL, m.Username, s.box.Seal(m.Secret, m.place()), m.PublicKey, m.Auto, m.Service, now())
 	if err != nil {
 		return m, translate(err)
 	}
@@ -117,12 +127,12 @@ func (s *Store) AddMirror(ctx context.Context, flake int64, m Mirror) (Mirror, e
 
 // Mirror finds a mirror of a flake.
 func (s *Store) Mirror(ctx context.Context, flake, id int64) (Mirror, error) {
-	return scanMirror(s.db.QueryRowContext(ctx, "SELECT "+mirrorColumns+" FROM mirrors WHERE flake_id = ? AND id = ?", flake, id))
+	return s.scanMirror(s.db.QueryRowContext(ctx, "SELECT "+mirrorColumns+" FROM mirrors WHERE flake_id = ? AND id = ?", flake, id))
 }
 
 // Mirrors lists the mirrors of a flake.
 func (s *Store) Mirrors(ctx context.Context, flake int64) ([]Mirror, error) {
-	return list(ctx, s, scanMirror, "SELECT "+mirrorColumns+" FROM mirrors WHERE flake_id = ? ORDER BY id", flake)
+	return list(ctx, s, s.scanMirror, "SELECT "+mirrorColumns+" FROM mirrors WHERE flake_id = ? ORDER BY id", flake)
 }
 
 // MirrorPushed records the result of a push.

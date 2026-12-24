@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 
+	"nixplore/internal/hosting"
 	"nixplore/internal/model"
 	"nixplore/internal/store"
 	"nixplore/internal/strict"
@@ -73,6 +74,7 @@ func register[In, Out any](o Op, f func(*App, context.Context, In) (Out, error))
 		reflect.TypeFor[store.Visibility](): {Type: "string", Enum: []any{"private", "unlisted", "public"}},
 		reflect.TypeFor[store.Scope]():      {Type: "string", Enum: []any{"read", "write", "build", "admin"}},
 		reflect.TypeFor[store.Role]():       {Type: "string", Enum: []any{"member", "builder", "admin"}},
+		reflect.TypeFor[hosting.ID]():       {Type: "string", Enum: []any{"github", "gitlab", "codeberg"}},
 		reflect.TypeFor[Level]():            {Type: "string", Enum: levelNames()},
 	}})
 	if err != nil {

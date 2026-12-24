@@ -43,6 +43,7 @@ type Server struct {
 	logins *limiter
 	pages  *pages
 	drafts drafts
+	flows  flows
 	handle http.Handler
 }
 
@@ -217,6 +218,11 @@ func (s *Server) base(r *http.Request) string {
 	if s.url != "" && (s.fixed || isLoopback(host)) || r.Host == "" {
 		return s.url
 	}
+	return origin(r)
+}
+
+// origin is the address that a request used.
+func origin(r *http.Request) string {
 	scheme := "http"
 	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
 		scheme = "https"

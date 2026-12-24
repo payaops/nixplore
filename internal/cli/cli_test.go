@@ -17,6 +17,7 @@ import (
 
 	"nixplore/internal/app"
 	"nixplore/internal/catalog/catalogtest"
+	"nixplore/internal/hosting"
 	"nixplore/internal/server"
 	"nixplore/internal/store"
 )
@@ -243,13 +244,40 @@ func TestServer(t *testing.T) {
 	s.run("list").is(0).has("tools")
 }
 
+func TestServeOptions(t *testing.T) {
+	s := newShell(t)
+	file := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(file, []byte("hush\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct{ args, want string }{
+		{"--sign-up --accounts", "--sign-up needs"},
+		{"--github-client-id x", "belong together"},
+		{"--accounts --mail-server smtp://localhost --mail-from a@example.org", "needs --url"},
+		{"--accounts --mail-server smtp://localhost --url https://x.example", "needs --mail-from"},
+		{"--mail-server smtp://localhost --url https://x.example --mail-from a@example.org", "needs --accounts"},
+		{"--accounts --mail-server localhost --url https://x.example --mail-from a@example.org", "is not a mail server"},
+		{"--mail-from a@example.org", "need --mail-server"},
+	} {
+		s.run(append([]string{"serve", "--no-open", "--no-sync"}, strings.Fields(x.args)...)...).is(exitInvalid).has(x.want)
+	}
+	o := serveOptions{accounts: true, signUp: true, mailServer: "smtp://me@mail.example.org", mailFrom: "a@example.org", mailPasswordFile: file,
+		clients: map[hosting.ID]*clientOptions{hosting.GitHub: {"id", file}, hosting.GitLab: {}}}
+	cfg, err := o.config("", "https://x.example")
+	if err != nil || cfg.Mail == nil || !cfg.SignUp || len(cfg.Clients) != 1 || cfg.Clients[hosting.GitHub].Secret != "hush" {
+		t.Errorf("%+v %v", cfg, err)
+	}
+	s.run("account", "connections").is(0).has("github", "not connected")
+	s.run("account", "connect", "gitlab").is(exitInvalid).has("the scope api")
+}
+
 // TestTexts looks for commands in everything that people and agents read, and
 // checks that they exist with the options that are mentioned.
 func TestTexts(t *testing.T) {
 	root := (&cli{}).root()
 	// Words that follow the name in sentences.
-	prose := strings.Fields(`adds and are as assumes before builds can cannot checks connects could creates did do does downloads fetches fills finds first for found from generates has in installs is it keeps knows
-		looks made make makes module needs never offers on once only over partitions puts repositories runs server sets should shows signs starts still stops supports that the to touches uses waits was web will with work works would writes`)
+	prose := strings.Fields(`access adds and are as assumes at before builds can cannot checks connects could creates did do does downloads fetches fills finds first for found from generates gets has in installs is it keeps knows
+		looks made make makes may module needs never offers on once only over partitions pushes puts repositories runs server sets should shows signs starts still stops supports that the to touches uses waits was web will with work works would writes`)
 	command := regexp.MustCompile("\\bnixplore ([a-z][a-z-]*)([^`\"<\\n\\\\')]*)")
 	seen := 0
 	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {

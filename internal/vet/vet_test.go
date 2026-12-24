@@ -85,6 +85,9 @@ func TestFindings(t *testing.T) {
 		}},
 		{"missing input", "input-missing", true, func(_ *model.Flake, u *model.Unit) { u.Packages = []string{"nope#default"} }},
 		{"missing file", "file-missing", false, func(_ *model.Flake, u *model.Unit) { u.Imports = []string{"./extra.nix"} }},
+		{"broken file", "file-syntax", true, func(f *model.Flake, _ *model.Unit) {
+			f.Files = []model.File{{Path: "notes.txt", Content: "}"}, {Path: "mine.nix", Content: "{ a = 1;"}}
+		}},
 		{"missing module", "module-missing", false, func(_ *model.Flake, u *model.Unit) { u.Imports = []string{"self#base"} }},
 		{"hardware profile", "hardware-unknown", false, func(_ *model.Flake, u *model.Unit) { u.Imports = []string{"nixos-hardware#framework-13-7040"} }},
 		{"misspelt option", "option-unknown", false, func(_ *model.Flake, u *model.Unit) { u.Set("services.nginx.enabel", true) }},

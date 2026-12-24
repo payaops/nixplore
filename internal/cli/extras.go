@@ -20,6 +20,8 @@ import (
 	"nixplore/internal/agent"
 	"nixplore/internal/app"
 	"nixplore/internal/deploy"
+	"nixplore/internal/hosting"
+	"nixplore/internal/mail"
 	"nixplore/internal/server"
 	"nixplore/internal/store"
 )
@@ -34,17 +36,35 @@ func (c *cli) extras(root *cobra.Command) {
 		long: "Starts the web pages, the REST API, the MCP endpoint and the git server.\n\n" +
 			"Without --accounts everything belongs to you, and only you can log in, from this computer. With --listen 0.0.0.0:7474 other machines in the " +
 			"network reach your published flakes and the install links, but nothing else.\n\n" +
-			"With --accounts people log in with a name and a password. Put a web server with a certificate in front of it when it can be reached from the internet.",
+			"With --accounts people log in with a name and a password. Put a web server with a certificate in front of it when it can be reached from the internet.\n\n" +
+			"--mail-server lets them log in with a link that is sent to their address, and --github-client-id with GitHub. Accounts are still created by an administrator, unless " +
+			"--sign-up lets everybody create one with the role member.\n\n" +
+			"With a client ID for GitHub, GitLab or Codeberg people connect their account there with one click, and nixplore creates mirrors in it. Without one they enter an " +
+			"access token instead. To get an ID, register an OAuth application there, with the callback address URL/login/SERVICE/callback, such as " +
+			"https://nix.example.org/login/github/callback. GitLab also asks for scopes: choose api and read_user.",
 		run: func(cmd *cobra.Command, args []string) error { return c.serve(cmd.Context(), cfg, opts) }})
 	serve.Example = `  nixplore serve
   nixplore serve --listen 0.0.0.0:7474
-  nixplore serve --accounts --url https://nix.example.org`
+  nixplore serve --accounts --url https://nix.example.org
+  nixplore serve --accounts --url https://nix.example.org --github-client-id ID --github-client-secret-file FILE
+  nixplore serve --accounts --url https://nix.example.org --mail-server smtp://user@mail.example.org --mail-password-file FILE --mail-from nixplore@example.org`
 	f := serve.Flags()
 	f.StringVar(&cfg.Listen, "listen", "127.0.0.1:7474", "address and port to listen on")
 	f.StringVar(&cfg.URL, "url", "", "public address, when it is different; used in links")
 	f.BoolVar(&opts.accounts, "accounts", false, "people log in with a name and a password")
 	f.StringVar(&opts.admin, "admin", "", "with --accounts: create this administrator when the account does not exist")
 	f.StringVar(&opts.passwordFile, "admin-password-file", "", "file with the password for --admin")
+	f.BoolVar(&opts.signUp, "sign-up", false, "with --accounts: everybody can create an account, by email or with GitHub")
+	f.StringVar(&opts.mailServer, "mail-server", "", "server that sends login links, such as smtp://user@mail.example.org:587 or smtps://…")
+	f.StringVar(&opts.mailPasswordFile, "mail-password-file", "", "file with the password for the user of --mail-server")
+	f.StringVar(&opts.mailFrom, "mail-from", "", "sender of the messages, such as nixplore@example.org")
+	opts.clients = map[hosting.ID]*clientOptions{}
+	for _, s := range hosting.Services() {
+		x := &clientOptions{}
+		opts.clients[s.ID] = x
+		f.StringVar(&x.id, string(s.ID)+"-client-id", "", "client ID of the OAuth application at "+s.Apps)
+		f.StringVar(&x.secretFile, string(s.ID)+"-client-secret-file", "", "file with the client secret for --"+string(s.ID)+"-client-id")
+	}
 	f.IntVar(&opts.jobs, "jobs", 0, "number of builds and other jobs at the same time, 2 by default")
 	f.BoolVar(&cfg.NoSync, "no-sync", false, "do not refresh the search index every week")
 	f.BoolVar(&opts.noOpen, "no-open", false, "do not open the browser")
@@ -163,13 +183,84 @@ type serveOptions struct {
 	accounts, noOpen    bool
 	admin, passwordFile string
 	jobs                int
+
+	signUp                                 bool
+	mailServer, mailPasswordFile, mailFrom string
+	clients                                map[hosting.ID]*clientOptions
+}
+
+type clientOptions struct{ id, secretFile string }
+
+// secretFrom reads a file with a password.
+func secretFrom(option, file string) (string, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return "", err
+	}
+	s := strings.TrimSpace(string(data))
+	if s == "" {
+		return "", &app.Problem{Code: app.Invalid, Message: fmt.Sprintf("the file %s for --%s is empty", file, option)}
+	}
+	return s, nil
+}
+
+// config turns the options into the settings of the application.
+func (o *serveOptions) config(dir, url string) (app.Config, error) {
+	cfg := app.Config{Dir: dir, URL: url, Accounts: o.accounts, Parallel: o.jobs, SignUp: o.signUp, Clients: map[hosting.ID]hosting.Client{}}
+	invalid := func(format string, args ...any) (app.Config, error) {
+		return cfg, &app.Problem{Code: app.Invalid, Message: fmt.Sprintf(format, args...)}
+	}
+	for id, x := range o.clients {
+		if (x.id == "") != (x.secretFile == "") {
+			return invalid("--%s-client-id and --%s-client-secret-file belong together", id, id)
+		}
+		if x.id == "" {
+			continue
+		}
+		s, err := secretFrom(string(id)+"-client-secret-file", x.secretFile)
+		if err != nil {
+			return cfg, err
+		}
+		cfg.Clients[id] = hosting.Client{ID: x.id, Secret: s}
+	}
+	if o.mailServer != "" {
+		switch {
+		case !o.accounts:
+			return invalid("--mail-server is for logging in, it needs --accounts")
+		case url == "":
+			// Links in messages must not depend on what a request claims.
+			return invalid("--mail-server needs --url, the messages contain links to it")
+		case o.mailFrom == "":
+			return invalid("--mail-server needs --mail-from, the sender of the messages")
+		}
+		password := ""
+		var err error
+		if o.mailPasswordFile != "" {
+			if password, err = secretFrom("mail-password-file", o.mailPasswordFile); err != nil {
+				return cfg, err
+			}
+		}
+		if cfg.Mail, err = mail.New(o.mailServer, password, o.mailFrom); err != nil {
+			return invalid("%s", err)
+		}
+	} else if o.mailFrom != "" || o.mailPasswordFile != "" {
+		return invalid("--mail-from and --mail-password-file need --mail-server")
+	}
+	if _, github := cfg.Clients[hosting.GitHub]; o.signUp && (!o.accounts || !github && cfg.Mail == nil) {
+		return invalid("--sign-up needs --accounts, and --mail-server or --github-client-id to know who somebody is")
+	}
+	return cfg, nil
 }
 
 func (c *cli) serve(ctx context.Context, cfg server.Config, o serveOptions) error {
 	if c.server != "" {
 		return &app.Problem{Code: app.Invalid, Message: "--server is about using another server, leave it out"}
 	}
-	a, err := app.Open(app.Config{Dir: c.dir, URL: cfg.URL, Accounts: o.accounts, Parallel: o.jobs})
+	settings, err := o.config(c.dir, cfg.URL)
+	if err != nil {
+		return err
+	}
+	a, err := app.Open(settings)
 	if err != nil {
 		return err
 	}

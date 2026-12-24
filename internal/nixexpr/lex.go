@@ -276,7 +276,9 @@ var closer = map[string]string{"(": ")", "[": "]", "{": "}", "${": "}"}
 // CheckExpr verifies that src is plausibly one complete Nix expression: it
 // lexes, its brackets balance and it cannot escape the place it is inserted
 // into. It is a fast structural check; nix-instantiate has the final word.
-func CheckExpr(src string) error {
+func CheckExpr(src string) error { return check(src, false) }
+
+func check(src string, file bool) error {
 	toks, err := Lex(src)
 	if err != nil {
 		return err
@@ -292,7 +294,7 @@ func CheckExpr(src string) error {
 	for _, t := range toks {
 		if t.Kind == TokComment {
 			// A trailing comment would swallow the code printed after it.
-			if strings.HasPrefix(t.Text, "#") && t.Pos+len(t.Text) == len(strings.TrimRight(src, " \t\n")) {
+			if !file && strings.HasPrefix(t.Text, "#") && t.Pos+len(t.Text) == len(strings.TrimRight(src, " \t\n")) {
 				return l.errf(t.Pos, "an expression cannot end with a comment")
 			}
 			continue
@@ -342,6 +344,10 @@ func CheckExpr(src string) error {
 	}
 	return nil
 }
+
+// CheckFile is CheckExpr for the text of a whole file, which may end with a
+// comment.
+func CheckFile(src string) error { return check(src, true) }
 
 // IsAtom reports whether src can stand as a list element or function argument
 // without parentheses.

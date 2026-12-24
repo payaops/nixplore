@@ -12,10 +12,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 
 	"nixplore/internal/catalog"
 	"nixplore/internal/forge"
+	"nixplore/internal/hosting"
 	"nixplore/internal/jobs"
+	"nixplore/internal/mail"
 	"nixplore/internal/model"
 	"nixplore/internal/nix"
 	"nixplore/internal/store"
@@ -34,6 +37,10 @@ type Config struct {
 	URL      string // public address of the server
 	Accounts bool   // people have to log in; otherwise everything belongs to the person at this computer
 	Parallel int    // jobs at the same time
+
+	SignUp  bool                          // people create their own accounts, by email or with GitHub
+	Mail    *mail.Sender                  // nil when the server sends no messages
+	Clients map[hosting.ID]hosting.Client // logins at other services, as they are registered there
 }
 
 // App is a running application.
@@ -45,8 +52,11 @@ type App struct {
 	Nix     *nix.Nix
 	Jobs    *jobs.Manager
 	Forge   *forge.Client
+	Hosting []*hosting.Service
 
-	found findings
+	found    findings
+	mails    throttle
+	renewing sync.Mutex // held while tokens of connected accounts change
 }
 
 // DataDir is the default place for data.
@@ -91,7 +101,7 @@ func Open(cfg Config) (*App, error) {
 	if cfg.Parallel == 0 {
 		cfg.Parallel = 2
 	}
-	s, err := store.Open(filepath.Join(cfg.Dir, "nixplore.db"))
+	s, err := store.Open(filepath.Join(cfg.Dir, "nixplore.db"), os.Getenv("NIXPLORE_KEY_FILE"))
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +110,7 @@ func Open(cfg Config) (*App, error) {
 		s.Close()
 		return nil, err
 	}
-	a := &App{Config: cfg, Local: local, Store: s, Catalog: c, Nix: nix.Find(), Forge: &forge.Client{}}
+	a := &App{Config: cfg, Local: local, Store: s, Catalog: c, Nix: nix.Find(), Forge: &forge.Client{}, Hosting: hosting.Services()}
 	c.Nix = a.Nix.Bin
 	a.Jobs = jobs.New(s, filepath.Join(cfg.Dir, "jobs"), cfg.Parallel)
 	a.Jobs.Describe = func(err error) any { return Describe(err) }

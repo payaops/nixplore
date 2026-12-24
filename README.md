@@ -14,13 +14,15 @@ flake from them, which you can read, publish and use without nixplore.
   as many as you like in one flake.
 - **Wizards** for desktops and window managers, web applications with a web
   server and a database, servers, images, shells and packages.
+- **Write** your own Nix modules and other files in the browser, in an editor with
+  colours and line numbers that points out mistakes when you save.
 - **Check** everything on several levels: mistakes that can be seen at once,
   evaluation with Nix, a real build, and a start in a virtual machine.
 - **Release** the code with its lock file, then build, download or install it.
 - **Deploy** with one command on the machine itself, over SSH, or as a new
   installation that replaces the system of a machine.
 - **Share** flakes in the browser, over git and as archives, and push releases to
-  GitHub, Codeberg or any other git server.
+  GitHub, GitLab, Codeberg or any other git server.
 
 ## Start
 
@@ -59,6 +61,18 @@ nixplore deploy plan laptop        # all ways to use it, with commands
 
 The script behind the links also works alone, for any flake: `nixplore script`
 prints it, and a running server has it at `/install.sh`.
+
+## Mirrors
+
+nixplore pushes releases to other git servers. It creates the repository itself
+when you connect your account at GitHub, GitLab or Codeberg, in the settings of
+the website or with an access token:
+
+```sh
+nixplore account connect github --token @token.txt
+nixplore mirror create laptop github        # private, --public for everybody
+nixplore mirror add laptop git@example.org:me/laptop.git   # any other server
+```
 
 ## Agents
 
@@ -112,6 +126,50 @@ Accounts are created in the settings or with `nixplore user create NAME`. The ro
 `member` edits and shares flakes. The role `builder` also runs Nix on the server,
 for checks, builds and releases; a build runs the code of the flake there, so give
 it to people you trust.
+
+### Logging in with email and GitHub
+
+People can log in without a password, and connect their accounts for mirrors with
+one click:
+
+```nix
+services.nixplore = {
+  signUp = true; # everybody can create an account with the role member
+  mail = {
+    server = "smtp://nixplore%40example.org@mail.example.org:587";
+    from = "nixplore@example.org";
+    passwordFile = "/run/secrets/nixplore-mail";
+  };
+  clients.github = {
+    id = "Ov23li…";
+    secretFile = "/run/secrets/nixplore-github";
+  };
+  # The same for clients.gitlab and clients.codeberg.
+};
+```
+
+Register an OAuth application at
+[GitHub](https://github.com/settings/developers),
+[GitLab](https://gitlab.com/-/user_settings/applications) (scopes `api` and
+`read_user`) or [Codeberg](https://codeberg.org/user/settings/applications). The
+callback address is `https://nix.example.org/login/github/callback`, and the same
+with `gitlab` or `codeberg`. GitHub is also a way to log in; GitLab and Codeberg
+are only used for mirrors. Codeberg cannot limit what an application may do, so a
+connection gives nixplore access to the whole account there; an access token can
+be limited.
+
+Without `signUp` an administrator creates the accounts. With an email address,
+`nixplore user create NAME --email ADDRESS`, people log in with a link or with the
+GitHub account that has this address. 
+### Secrets
+
+Passwords are stored as hashes. Tokens of connected accounts, and tokens and SSH
+keys of mirrors, are encrypted in the database. The key is made on the first
+start: `secret.key` in the data folder. Do not put it into the same backup as the
+database, or keep it in another place: `services.nixplore.keyFile` on NixOS, or
+the variable `NIXPLORE_KEY_FILE`, name a file with at least 32 random characters.
+Without the key these accounts and mirrors have to be connected again; everything
+else keeps working.
 
 ## Development
 

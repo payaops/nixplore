@@ -23,6 +23,7 @@ type User struct {
 	ID       int64     `json:"-"`
 	Name     string    `json:"name"`
 	Role     Role      `json:"role" jsonschema:"member, builder or admin"`
+	Email    string    `json:"email,omitempty" jsonschema:"confirmed address, for logging in with a link"`
 	GitName  string    `json:"git_name,omitempty" jsonschema:"author of the commits of releases"`
 	GitEmail string    `json:"git_email,omitempty"`
 	Created  time.Time `json:"created"`
@@ -35,12 +36,12 @@ func (u *User) CanBuild() bool { return u != nil && (u.Role == Builder || u.Role
 // IsAdmin reports whether the account manages this server.
 func (u *User) IsAdmin() bool { return u != nil && u.Role == Admin }
 
-const userColumns = "u.id, u.name, u.role, u.git_name, u.git_email, u.created, u.password"
+const userColumns = "u.id, u.name, u.role, u.git_name, u.git_email, u.created, u.password, u.email"
 
 func scanUser(r scanner) (*User, error) {
 	var u User
 	var created int64
-	if err := r.Scan(&u.ID, &u.Name, &u.Role, &u.GitName, &u.GitEmail, &created, &u.Password); err != nil {
+	if err := r.Scan(&u.ID, &u.Name, &u.Role, &u.GitName, &u.GitEmail, &created, &u.Password, &u.Email); err != nil {
 		return nil, translate(err)
 	}
 	u.Created = at(created)
@@ -60,6 +61,19 @@ func (s *Store) User(ctx context.Context, name string) (*User, error) {
 	return scanUser(s.db.QueryRowContext(ctx, "SELECT "+userColumns+" FROM users u WHERE u.name = ?", name))
 }
 
+// UserByEmail finds an account by its confirmed address.
+func (s *Store) UserByEmail(ctx context.Context, email string) (*User, error) {
+	if email == "" {
+		return nil, ErrNotFound
+	}
+	return scanUser(s.db.QueryRowContext(ctx, "SELECT "+userColumns+" FROM users u WHERE u.email = ?", email))
+}
+
+// UserByID finds an account by its number.
+func (s *Store) UserByID(ctx context.Context, id int64) (*User, error) {
+	return scanUser(s.db.QueryRowContext(ctx, "SELECT "+userColumns+" FROM users u WHERE u.id = ?", id))
+}
+
 // Users lists all accounts by name.
 func (s *Store) Users(ctx context.Context) ([]*User, error) {
 	return list(ctx, s, scanUser, "SELECT "+userColumns+" FROM users u ORDER BY u.name")
@@ -67,7 +81,7 @@ func (s *Store) Users(ctx context.Context) ([]*User, error) {
 
 // UpdateUser saves everything but the name of an account.
 func (s *Store) UpdateUser(ctx context.Context, u *User) error {
-	return s.exec(ctx, "UPDATE users SET password = ?, role = ?, git_name = ?, git_email = ? WHERE id = ?", u.Password, u.Role, u.GitName, u.GitEmail, u.ID)
+	return s.exec(ctx, "UPDATE users SET password = ?, role = ?, git_name = ?, git_email = ?, email = ? WHERE id = ?", u.Password, u.Role, u.GitName, u.GitEmail, u.Email, u.ID)
 }
 
 // DeleteUser removes an account with everything it owns.

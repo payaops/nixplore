@@ -64,6 +64,14 @@ func TestCheckExpr(t *testing.T) {
 			t.Errorf("CheckExpr(%q) passed", bad)
 		}
 	}
+	if err := CheckFile("{ }\n# the end\n"); err != nil {
+		t.Error(err)
+	}
+	for _, bad := range []string{"", "# only a comment", "{ a = 1;", "{ }\n}"} {
+		if err := CheckFile(bad); err == nil {
+			t.Errorf("CheckFile(%q) passed", bad)
+		}
+	}
 }
 
 func TestFreeNames(t *testing.T) {

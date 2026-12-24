@@ -18,6 +18,8 @@ One Go program without generated code and without a JavaScript build.
 | `internal/vet` | finds mistakes without Nix, with fixes |
 | `internal/wizard` | the wizards and their recipes |
 | `internal/forge` | reads projects on GitHub and others to propose a package |
+| `internal/hosting` | logs in at GitHub, GitLab and Codeberg and creates repositories there |
+| `internal/mail` | sends messages |
 | `internal/nix` | runs Nix and explains its errors |
 | `internal/deploy` | connects over SSH; `install.sh` runs on other machines |
 | `internal/repo` | git repositories with the releases, mirrors |
@@ -37,7 +39,8 @@ One Go program without generated code and without a JavaScript build.
   an `app.Problem` with one of the codes.
 - The website works without JavaScript code in templates: htmx attributes, and
   `ui/static/app.js` for the few things htmx cannot do. It has to work on a phone
-  and with a keyboard.
+  and with a keyboard. `ui/static/editor.js` turns a `<textarea data-code="NAME">`
+  into a code editor; it needs no library and no build.
 - `install.sh` runs with any POSIX shell. Check it with `shellcheck -s sh`.
 - Nothing may start `nixos-rebuild switch` or write outside of the data folder,
   except the operation `deploy`, which asks first.

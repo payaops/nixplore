@@ -15,6 +15,8 @@ import (
 
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
+
+	"nixplore/internal/secret"
 )
 
 var (
@@ -28,7 +30,8 @@ var (
 
 // Store is an open database.
 type Store struct {
-	db *sql.DB
+	db  *sql.DB
+	box *secret.Box // encrypts tokens and keys
 }
 
 // migrations are applied in order. Released ones are never edited.
@@ -71,11 +74,26 @@ CREATE TABLE links(
   created INTEGER NOT NULL, expires INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'new', message TEXT NOT NULL DEFAULT '',
   machine TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL);
 CREATE INDEX links_flake ON links(flake_id, id DESC);
-`}
+`, `
+ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT '' COLLATE NOCASE;
+CREATE UNIQUE INDEX users_email ON users(email) WHERE email <> '';
+CREATE TABLE connections(
+  user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, service TEXT NOT NULL, subject TEXT NOT NULL, login TEXT NOT NULL,
+  token TEXT NOT NULL, refresh TEXT NOT NULL, expires INTEGER NOT NULL, signin INTEGER NOT NULL, created INTEGER NOT NULL,
+  PRIMARY KEY(user_id, service)) WITHOUT ROWID;
+CREATE UNIQUE INDEX connections_signin ON connections(service, subject) WHERE signin = 1;
+CREATE TABLE mail_links(
+  digest TEXT PRIMARY KEY, email TEXT NOT NULL, user_id INTEGER REFERENCES users ON DELETE CASCADE, expires INTEGER NOT NULL) WITHOUT ROWID;
+ALTER TABLE mirrors ADD COLUMN service TEXT NOT NULL DEFAULT '';
+`,
+	// Secrets are encrypted from here on, see seal. Older versions would send
+	// them as they are, so they must not open the file.
+	`SELECT 1`}
 
-// Open opens or creates the database. The file can hold access tokens of
-// mirrors, so nobody else may read it.
-func Open(path string) (*Store, error) {
+// Open opens or creates the database. Tokens and keys in it are encrypted with
+// the key in a file. Without a name for that, it is secret.key next to the
+// database and made when it is missing.
+func Open(path, key string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
@@ -84,12 +102,23 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	f.Close()
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(15000)&_txlock=immediate")
+	own := key == ""
+	if own {
+		key = filepath.Join(filepath.Dir(path), "secret.key")
+	}
+	box, err := secret.OpenBox(key, own)
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{db}
-	if err := s.migrate(); err != nil {
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)&_pragma=secure_delete(1)&_pragma=busy_timeout(15000)&_txlock=immediate")
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{db, box}
+	if err = s.migrate(); err == nil {
+		err = s.seal()
+	}
+	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -113,6 +142,57 @@ func (s *Store) migrate() error {
 		_, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", len(migrations)))
 		return err
 	})
+}
+
+// seal encrypts secrets from before version 3 of the database.
+func (s *Store) seal() error {
+	type row struct {
+		id    []any
+		value string
+	}
+	found := false
+	err := s.tx(context.Background(), func(tx *sql.Tx) error {
+		for _, x := range []struct{ table, column, id, where, place string }{
+			{"mirrors", "secret", "id, 0", "id = ? AND 0 = ?", "'mirror ' || url"},
+			{"connections", "token", "user_id, service", "user_id = ? AND service = ?", "'token ' || service || ' ' || subject"},
+			{"connections", "refresh", "user_id, service", "user_id = ? AND service = ?", "'refresh ' || service || ' ' || subject"},
+		} {
+			rows, err := tx.Query("SELECT " + x.id + ", " + x.column + ", " + x.place + " FROM " + x.table + " WHERE " + x.column + " <> '' AND " + x.column + " NOT LIKE 'enc:v1:%'")
+			if err != nil {
+				return err
+			}
+			var plain []row
+			for rows.Next() {
+				var a, b any
+				var value, place string
+				if err := rows.Scan(&a, &b, &value, &place); err != nil {
+					rows.Close()
+					return err
+				}
+				plain = append(plain, row{[]any{a, b}, s.box.Seal(value, place)})
+			}
+			if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+				return err
+			}
+			for _, r := range plain {
+				found = true
+				if _, err := tx.Exec("UPDATE "+x.table+" SET "+x.column+" = ? WHERE "+x.where, append([]any{r.value}, r.id...)...); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil || !found {
+		return err
+	}
+	// Nothing of the old text may stay in unused parts of the files.
+	for _, q := range []string{"VACUUM", "PRAGMA wal_checkpoint(TRUNCATE)"} {
+		if _, err := s.db.Exec(q); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Close closes the database.

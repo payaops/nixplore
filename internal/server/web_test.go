@@ -437,6 +437,14 @@ func TestTemplates(t *testing.T) {
 	// Classes without a style are usually typos.
 	css, _ := ui.ReadFile("ui/static/app.css")
 	script, _ := ui.ReadFile("ui/static/app.js")
+	for _, f := range files { // fields that the editor takes a file name from
+		data, _ := ui.ReadFile(f)
+		for _, m := range regexp.MustCompile(`data-code="#([^"]+)"`).FindAllStringSubmatch(string(data), -1) {
+			if !strings.Contains(string(data), `id="`+m[1]+`"`) {
+				t.Errorf("%s has no field %s", f, m[1])
+			}
+		}
+	}
 	missing := map[string]string{}
 	for _, f := range files {
 		data, _ := ui.ReadFile(f)

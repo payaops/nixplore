@@ -102,6 +102,7 @@ func (s *Server) webRoutes(m *http.ServeMux) {
 	s.on(m, "GET /settings", s.settings)
 	s.on(m, "POST /settings/{what}", s.changeSettings)
 	s.on(m, "GET /help", s.help)
+	s.signinRoutes(m)
 	s.searchRoutes(m)
 	s.wizardRoutes(m)
 }
@@ -201,9 +202,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) error {
 		http.Redirect(w, r, next(r), http.StatusSeeOther)
 		return nil
 	}
-	v := s.view(w, r, "Log in", data{"Next": r.FormValue("next")})
-	v.Narrow = true
-	s.page(w, http.StatusOK, "login", v)
+	s.page(w, http.StatusOK, "login", s.loginView(w, r, nil))
 	return nil
 }
 
@@ -214,9 +213,7 @@ func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) error {
 	token, lifetime, err := s.login(r, r.FormValue("name"), r.FormValue("password"))
 	if err != nil {
 		p := app.Describe(err)
-		v := s.view(w, r, "Log in", data{"Next": r.FormValue("next"), "Name": r.FormValue("name"), "Error": p.Message})
-		v.Narrow = true
-		s.page(w, statusOf(p), "login", v)
+		s.page(w, statusOf(p), "login", s.loginView(w, r, data{"Name": r.FormValue("name"), "Error": p.Message}))
 		return nil
 	}
 	http.SetCookie(w, s.cookie(r, token, int(lifetime.Seconds())))
@@ -337,7 +334,11 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	out := data{"Me": me, "Tokens": tokens.Tokens, "Index": index, "Roles": store.Roles, "Scopes": store.Scopes, "Base": s.base(r)}
+	connections, err := run[*app.ConnectionList](s, r, "list_connections", data{})
+	if err != nil {
+		return err
+	}
+	out := data{"Connections": connections.Connections, "Mail": s.app.Mail != nil, "Me": me, "Tokens": tokens.Tokens, "Index": index, "Roles": store.Roles, "Scopes": store.Scopes, "Base": s.base(r)}
 	if s.app.Accounts && me.IsAdmin() {
 		users, err := run[*app.UserList](s, r, "list_users", data{})
 		if err != nil {
@@ -353,7 +354,25 @@ func (s *Server) changeSettings(w http.ResponseWriter, r *http.Request) error {
 	id, _ := strconv.ParseInt(r.FormValue("id"), 10, 64)
 	name := strings.TrimSpace(r.FormValue("name"))
 	var err error
+	to := "/settings"
 	switch what := r.PathValue("what"); what {
+	case "email":
+		var d app.Done
+		if d, err = run[app.Done](s, r, "change_email", data{"email": strings.TrimSpace(r.FormValue("email"))}); err == nil {
+			say(w, "success", "%s.", d.Done)
+		}
+	case "connect":
+		to += "#connections"
+		var c *app.Connection
+		if c, err = run[*app.Connection](s, r, "connect_account", data{"service": r.FormValue("service"), "token": r.FormValue("token")}); err == nil {
+			say(w, "success", "Connected **%s** at %s. You can create mirrors there now.", c.Login, c.Title)
+		}
+	case "disconnect":
+		to += "#connections"
+		var d app.Done
+		if d, err = run[app.Done](s, r, "disconnect_account", data{"service": r.FormValue("service")}); err == nil {
+			say(w, "success", "%s. Repositories there stay, but get no new releases.", d.Done)
+		}
 	case "git":
 		if _, err = run[*store.User](s, r, "update_account", data{"git_name": strings.TrimSpace(r.FormValue("git_name")), "git_email": strings.TrimSpace(r.FormValue("git_email"))}); err == nil {
 			say(w, "success", "Saved. New releases use this name.")
@@ -382,7 +401,7 @@ func (s *Server) changeSettings(w http.ResponseWriter, r *http.Request) error {
 		}
 	case "user":
 		var u *app.UserResult
-		if u, err = run[*app.UserResult](s, r, "create_user", data{"name": name, "role": r.FormValue("role"), "password": r.FormValue("password")}); err == nil {
+		if u, err = run[*app.UserResult](s, r, "create_user", data{"name": name, "role": r.FormValue("role"), "password": r.FormValue("password"), "email": strings.TrimSpace(r.FormValue("email"))}); err == nil {
 			if u.Password != "" {
 				say(w, "success", "Created the account **%s** with the password `%s`. It is shown only once.", u.Name, u.Password)
 			} else {
@@ -411,7 +430,7 @@ func (s *Server) changeSettings(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return leave(w, r, "/settings")
+	return leave(w, r, to)
 }
 
 func (s *Server) help(w http.ResponseWriter, r *http.Request) error {
