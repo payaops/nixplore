@@ -30,7 +30,7 @@ func init() {
 	register(Op{Name: "create_user", Title: "Create an account", Group: "Accounts", Use: "user create NAME", Scope: store.AdminScope, Account: true,
 		Description: "Creates an account. Without a password nixplore makes one up and shows it once."}, (*App).CreateUser)
 	register(Op{Name: "update_user", Title: "Change an account", Group: "Accounts", Use: "user update NAME", Scope: store.AdminScope, Account: true, Idempotent: true,
-		Description: "Changes the role or the password of an account."}, (*App).UpdateUser)
+		Description: "Changes the role, the password or the limit for builds of an account."}, (*App).UpdateUser)
 	register(Op{Name: "delete_user", Title: "Delete an account", Group: "Accounts", Use: "user delete NAME", Scope: store.AdminScope, Account: true, Destructive: true,
 		Description: "Deletes an account with all of its flakes and releases."}, (*App).DeleteUser)
 }
@@ -65,6 +65,7 @@ type Me struct {
 	Scope    store.Scope `json:"scope" jsonschema:"what this login may do"`
 	CanBuild bool        `json:"can_build" jsonschema:"whether Nix can be used on this machine"`
 	Nix      string      `json:"nix,omitempty" jsonschema:"version of Nix on this machine"`
+	BuildsOn string      `json:"builds_on,omitempty" jsonschema:"what each build runs on, when that is not this machine"`
 	Version  string      `json:"nixplore"`
 }
 
@@ -75,7 +76,10 @@ func (a *App) WhoAmI(ctx context.Context, _ none) (*Me, error) {
 		return nil, problem(Unauthorized, "you are not logged in")
 	}
 	m := &Me{User: x.User, Scope: x.Scope, Nix: a.Nix.Version(ctx), Version: Version}
-	m.CanBuild = m.Nix != "" && x.Allowed(store.BuildScope)
+	m.CanBuild = a.canNix() && x.Allowed(store.BuildScope)
+	if a.Builds != nil {
+		m.BuildsOn = a.Builds.Title()
+	}
 	return m, nil
 }
 
@@ -198,6 +202,7 @@ type UserRequest struct {
 	Role     store.Role `json:"role,omitempty" jsonschema:"member: edits and shares flakes; builder (default): also runs Nix on the server; admin: also manages accounts"`
 	Email    string     `json:"email,omitempty" jsonschema:"address for logging in with a link, when the server sends messages; also finds the account when the person logs in with GitHub"`
 	Password string     `json:"password,omitempty" jsonschema:"at least 10 characters; made up when it is missing"`
+	Minutes  *int       `json:"minutes_per_day,omitempty" jsonschema:"minutes of builds in 24 hours: 0 for the limit of the server, -1 for no limit"`
 }
 
 // UserResult is an account with a made up password.
@@ -236,8 +241,11 @@ func (a *App) CreateUser(ctx context.Context, in UserRequest) (*UserResult, erro
 	if errors.Is(err, store.ErrExists) {
 		return nil, &Problem{Code: Conflict, Message: "the name " + in.Name + " is taken", Fields: map[string]string{"name": "taken"}}
 	}
-	if err == nil && in.Email != "" {
+	if err == nil && (in.Email != "" || in.Minutes != nil) {
 		u.Email = in.Email
+		if in.Minutes != nil {
+			u.Minutes = max(-1, *in.Minutes)
+		}
 		if err := a.Store.UpdateUser(ctx, u); err != nil {
 			return nil, errors.Join(emailTaken(err), a.Store.DeleteUser(ctx, u.ID))
 		}
@@ -298,6 +306,9 @@ func (a *App) UpdateUser(ctx context.Context, in UserRequest) (*store.User, erro
 	}
 	if in.Email != "" {
 		u.Email = in.Email
+	}
+	if in.Minutes != nil {
+		u.Minutes = max(-1, *in.Minutes)
 	}
 	if in.Role != "" && in.Role != u.Role {
 		if !slices.Contains(store.Roles, in.Role) {

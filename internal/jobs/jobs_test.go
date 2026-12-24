@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -123,5 +124,176 @@ func TestRecover(t *testing.T) {
 	}
 	if j, _ = s.Job(ctx, j.ID); j.Status != store.Failed || !strings.Contains(string(j.Error), "Start it again") {
 		t.Errorf("%+v", j)
+	}
+}
+
+func waitFor(t *testing.T, m *Manager, id int64) *store.Job {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	j, err := m.Wait(ctx, id)
+	if err != nil || !j.Status.Done() {
+		t.Fatalf("%+v %v", j, err)
+	}
+	return j
+}
+
+// TestFair lets a person run one job at a time, while others go on.
+func TestFair(t *testing.T) {
+	m, s, spec := setup(t)
+	m.slots = make(chan struct{}, 2)
+	ctx := context.Background()
+	b, err := s.CreateUser(ctx, "b", "", store.Member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.PerUser = 1
+	hold, started := make(chan struct{}), make(chan string, 9)
+	start := func(user int64, name string, wait bool) int64 {
+		t.Helper()
+		x := spec
+		x.User, x.Steps = user, []store.Step{{ID: "a", Title: "A"}}
+		j, err := m.Start(ctx, x, func(context.Context, *Run) (any, error) {
+			started <- name
+			if wait {
+				<-hold
+			}
+			return nil, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j.ID
+	}
+	start(spec.User, "a1", true)
+	if x := <-started; x != "a1" {
+		t.Fatal(x)
+	}
+	second := start(spec.User, "a2", false)
+	time.Sleep(50 * time.Millisecond)
+	waitFor(t, m, start(b.ID, "b1", false))
+	if x := <-started; x != "b1" {
+		t.Errorf("%s ran before b1", x)
+	}
+	if len(m.Running()) != 2 {
+		t.Errorf("%v", m.Running())
+	}
+	close(hold)
+	waitFor(t, m, second)
+	if x := <-started; x != "a2" {
+		t.Error(x)
+	}
+}
+
+func TestLimits(t *testing.T) {
+	m, _, spec := setup(t)
+	ctx := context.Background()
+	done := make(chan bool, 1)
+	spec.Done = func() { done <- true }
+	spec.Begin = func(int64) (time.Duration, error) { return 50 * time.Millisecond, nil }
+	j, err := m.Start(ctx, spec, func(ctx context.Context, r *Run) (any, error) {
+		return nil, r.Do(ctx, "a", func(func(string)) (string, error) { <-ctx.Done(); return "", context.Cause(ctx) })
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j := waitFor(t, m, j.ID); j.Status != store.Failed || !strings.Contains(string(j.Error), "longer than 1 minutes") {
+		t.Errorf("%s %s", j.Status, j.Error)
+	}
+	<-done
+	// Begin can refuse a job that waited.
+	spec.Begin = func(int64) (time.Duration, error) { return 0, errors.New("nothing left") }
+	j, err = m.Start(ctx, spec, func(context.Context, *Run) (any, error) { t.Error("it runs"); return nil, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j := waitFor(t, m, j.ID); j.Status != store.Failed || !strings.Contains(string(j.Error), "nothing left") {
+		t.Errorf("%s %s", j.Status, j.Error)
+	}
+	<-done
+}
+
+// TestLongLog stops a log from filling the disk.
+func TestLongLog(t *testing.T) {
+	m, _, spec := setup(t)
+	line := strings.Repeat("x", 1<<20)
+	j, err := m.Start(context.Background(), spec, func(ctx context.Context, r *Run) (any, error) {
+		return nil, r.Do(ctx, "a", func(log func(string)) (string, error) {
+			for range 40 {
+				log(line)
+			}
+			return "", nil
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, m, j.ID)
+	i, err := os.Stat(m.path(j.ID))
+	if err != nil || i.Size() > maxLog+2<<20 {
+		t.Errorf("%v %v", i.Size(), err)
+	}
+}
+
+func TestNews(t *testing.T) {
+	m, s, spec := setup(t)
+	next := make(chan func(*Run))
+	j, err := m.Start(context.Background(), spec, func(ctx context.Context, r *Run) (any, error) {
+		for do := range next {
+			do(r)
+		}
+		return nil, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(f func(*Run)) {
+		done := make(chan struct{})
+		next <- func(r *Run) { f(r); close(done) }
+		<-done
+	}
+	do(func(*Run) {}) // it runs now
+	// Another process sees the same database and files.
+	other := New(s, m.dir, 1)
+	defer other.Close()
+	for name, from := range map[string]*Manager{"this process": m, "another process": other} {
+		news := func(limit time.Duration, pos int64, seen string) (*store.Job, time.Duration) {
+			t.Helper()
+			ctx, cancel := context.WithTimeout(context.Background(), limit)
+			defer cancel()
+			begin := time.Now()
+			got, err := from.News(ctx, j.ID, pos, seen)
+			if err != nil {
+				t.Fatal(name, err)
+			}
+			return got, time.Since(begin)
+		}
+		now, _ := news(time.Second, 0, "")
+		seen, pos := Seen(now), m.size(j.ID)
+		if _, took := news(300*time.Millisecond, pos, seen); took < 290*time.Millisecond {
+			t.Errorf("%s: returned after %s without news", name, took)
+		}
+		time.AfterFunc(50*time.Millisecond, func() { do(func(r *Run) { r.Logf("a", "hello") }) })
+		if got, took := news(10*time.Second, pos, seen); took > 2*time.Second || Seen(got) != seen || m.size(j.ID) <= pos {
+			t.Errorf("%s: a line took %s", name, took)
+		}
+		// Without the log only the steps count.
+		if _, took := news(200*time.Millisecond, -1, seen); took < 190*time.Millisecond {
+			t.Errorf("%s: returned after %s because of the log", name, took)
+		}
+		time.AfterFunc(50*time.Millisecond, func() { do(func(r *Run) { r.Set("a", store.Running, name) }) })
+		if got, took := news(10*time.Second, -1, seen); took > 2*time.Second || Seen(got) == seen || got.Steps[0].Note != name {
+			t.Errorf("%s: a step took %s: %+v", name, took, got.Steps)
+		}
+	}
+	time.AfterFunc(50*time.Millisecond, func() { close(next) })
+	now, _ := s.Job(context.Background(), j.ID)
+	for range 3 { // the end can come in two parts, the last step and the result
+		if now, err = m.News(context.Background(), j.ID, -1, Seen(now)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if now.Status != store.Succeeded {
+		t.Errorf("%+v", now)
 	}
 }

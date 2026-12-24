@@ -85,16 +85,22 @@ func handler(o *app.Op, call Call) mcp.ToolHandler {
 func follow(ctx context.Context, r *mcp.CallToolRequest, j *app.JobView, call Call) (any, error) {
 	get := app.Lookup("get_job")
 	end := time.Now().Add(patience)
-	last := ""
+	last, seen := "", j.Seen
 	for {
-		in, _ := json.Marshal(app.JobRequest{ID: j.ID, Wait: 3, Tail: 30})
+		// It returns when a step changes. An older server only knows the end.
+		ask := app.JobRequest{ID: j.ID, Wait: 3, Seen: seen, NoLog: true}
+		if left := int(time.Until(end).Seconds()); seen != "" {
+			ask.Wait = max(1, left)
+		}
+		in, _ := json.Marshal(ask)
 		out, err := call(ctx, get, in)
 		if err != nil {
 			return nil, err
 		}
 		v := out.(*app.JobView)
-		if v.Status.Done() || time.Now().After(end) {
-			return v, nil
+		if seen = v.Seen; v.Status.Done() || time.Now().After(end) {
+			in, _ = json.Marshal(app.JobRequest{ID: j.ID, Tail: 30})
+			return call(ctx, get, in)
 		}
 		if token := r.Params.GetProgressToken(); token != nil {
 			done, now := 0, v.Title

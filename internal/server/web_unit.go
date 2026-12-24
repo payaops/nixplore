@@ -340,6 +340,16 @@ func (s *Server) unitEdit(w http.ResponseWriter, r *http.Request) error {
 			out.WriteString(strings.Replace(now, "<section ", `<section hx-swap-oob="true" `, 1))
 		}
 	}
+	// The page knows its own change. If it does not know the one before that, it
+	// has to find out about both.
+	if seen := r.Header.Get("X-Seen"); after.Live != nil && (seen == "" || before.Live != nil && seen == before.Live.Seen) {
+		after.Live.Swap = true
+		now, err := s.draw("live", after.Live)
+		if err != nil {
+			return err
+		}
+		out.WriteString(now)
+	}
 	w.Header().Set("HX-Trigger", "edited")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprint(w, out.String())

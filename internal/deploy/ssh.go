@@ -3,6 +3,7 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"errors"
@@ -28,8 +29,12 @@ type Host struct {
 	// Key is a private key file. Without it the configuration, the agent and
 	// the keys of the person who runs nixplore are used.
 	Key        string
-	KnownHosts string // file that remembers the keys of servers, together with Key
-	Password   string // of the account, for machines that do not know a key yet
+	KnownHosts string        // file that remembers the keys of servers, together with Key
+	Password   string        // of the account, for machines that do not know a key yet
+	IP         string        // connect to this address instead of looking the name up
+	Proxy      string        // command whose input and output are the connection
+	Strict     bool          // KnownHosts has the key of the machine, an ed25519 one, already
+	Patience   time.Duration // for the machine to answer, 20 seconds by default
 }
 
 var address = regexp.MustCompile(`^(?:([A-Za-z0-9_][A-Za-z0-9_.-]*\$?)@)?([A-Za-z0-9_][A-Za-z0-9_.-]*|\[?[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*\]?)$`)
@@ -84,8 +89,8 @@ func Dial(ctx context.Context, h Host) (*Conn, error) {
 	if user != "" {
 		c.target = user + "@" + host
 	}
-	args := append(c.options(), "-o", "ControlMaster=yes", "-N")
-	env := []string{"LC_ALL=C"}
+	args := append(c.optionsWith(h.Proxy), "-o", "ControlMaster=yes", "-N")
+	env := []string{"LC_ALL=C", "SHELL=/bin/sh"} // for Host.Proxy, services often have none
 	if h.Password != "" {
 		askpass := filepath.Join(dir, "askpass")
 		if err := os.WriteFile(askpass, []byte("#!/bin/sh\nprintf '%s\\n' \"$NIXPLORE_PASSWORD\"\n"), 0o700); err != nil {
@@ -139,16 +144,40 @@ func (c *Conn) Close() {
 
 func (c *Conn) socket() string { return filepath.Join(c.dir, "s") }
 
-func (c *Conn) options() []string {
-	o := []string{"-o", "ControlPath=" + c.socket(), "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=15",
-		"-o", "ServerAliveCountMax=4", "-o", "StrictHostKeyChecking=accept-new", "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes", "-x", "-T"}
+func (c *Conn) options() []string { return c.optionsWith("false") }
+
+func (c *Conn) optionsWith(proxy string) []string {
+	wait, check := cmp.Or(c.Host.Patience, 20*time.Second), "accept-new"
+	if c.Host.Strict {
+		check = "yes"
+	}
+	o := []string{"-o", "ControlPath=" + c.socket(), "-o", "ConnectTimeout=" + strconv.Itoa(int(wait.Seconds())), "-o", "ServerAliveInterval=15",
+		"-o", "ServerAliveCountMax=4", "-o", "StrictHostKeyChecking=" + check, "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes", "-x", "-T"}
 	if c.Host.Port != 0 {
 		o = append(o, "-p", strconv.Itoa(c.Host.Port))
+	}
+	if c.Host.Strict {
+		o = append(o, "-o", "HostKeyAlgorithms=ssh-ed25519")
+	}
+	if c.Host.IP != "" {
+		o = append(o, "-o", "HostName="+c.Host.IP, "-o", "HostKeyAlias="+c.alias())
+	}
+	if c.Host.Proxy != "" { // for the first connection; the others must not make a second one
+		o = append(o, "-o", "ProxyCommand="+proxy)
 	}
 	if c.Host.Key != "" {
 		o = append(o, "-F", "none", "-i", c.Host.Key, "-o", "IdentitiesOnly=yes", "-o", "UserKnownHostsFile="+strconv.Quote(c.Host.KnownHosts))
 	}
 	return o
+}
+
+// alias is the name of the machine in known_hosts, the same as without IP.
+func (c *Conn) alias() string {
+	_, host, _ := Split(c.Host.Address)
+	if c.Host.Port != 0 && c.Host.Port != 22 {
+		return fmt.Sprintf("[%s]:%d", host, c.Host.Port)
+	}
+	return host
 }
 
 func (c *Conn) explain(output string) error {
@@ -186,10 +215,21 @@ func (c *Conn) knownAs(host string) string {
 // Run executes a command line for a POSIX shell on the machine and returns
 // what it prints. Lines on stderr go to log.
 func (c *Conn) Run(ctx context.Context, command string, stdin io.Reader, log func(string)) (string, error) {
+	out, err := c.Exec(ctx, command, nix.Command{Stdin: stdin, Log: log})
+	return string(out), err
+}
+
+// Exec is Run with all settings of nix.Exec that fit another machine.
+func (c *Conn) Exec(ctx context.Context, command string, x nix.Command) ([]byte, error) {
 	// The login shell does not have to be a POSIX shell.
 	args := append(c.options(), "-o", "ControlMaster=no", "-o", "BatchMode=yes", "--", c.target, "exec sh -c "+Quote(command))
-	out, err := nix.Exec(ctx, "ssh", args, nix.Command{Stdin: stdin, Log: log})
-	return string(out), err
+	return nix.Exec(ctx, "ssh", args, x)
+}
+
+// Stream is like Run, but passes on what the command prints.
+func (c *Conn) Stream(ctx context.Context, command string, out io.Writer) error {
+	_, err := c.Exec(ctx, command, nix.Command{Out: out})
+	return err
 }
 
 // NixEnv makes nix use the connection.

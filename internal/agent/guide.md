@@ -34,8 +34,10 @@ follow. Do not edit the generated files, they are overwritten.
    need a running server (`nixplore serve`) that the other machine can reach;
    deployments over SSH and archives do not.
 
-Ask the person before you deploy, before you delete something and before you
-make a flake public. Never put passwords or keys into options or files: the
+Ask the person before you deploy, before you rent a server, before you delete
+something and before you make a flake public. Creating a server in the cloud costs
+money every month: without `confirm` nothing is created and the error says the
+price. Tell it to the person, and confirm only when they agree. Never put passwords or keys into options or files: the
 Nix store is readable by everybody on the machine. The wizards store passwords
 as a hash.
 
@@ -67,10 +69,19 @@ An edit is a JSON list. `unit` may be left out when the flake has one unit.
   `remove_overlays`, `delete_file`, `add_unit`, `remove_unit`, `rename_unit` and
   `remove_input`.
 
+## Waiting
+
+To follow a job, call `get_job` with `wait`, and with `next` and `seen` of its
+last answer as `from` and `seen`. It returns as soon as there is new output or a
+step changes. With `wait` alone it returns when the job is finished.
+`watch_changes` does the same for edits, releases and jobs of a flake. Use it
+when a person works on the same flake.
+
 ## Errors
 
 Every error has a code: `invalid`, `not_found`, `conflict`, `rejected` (the
-flake has errors), `forbidden`, `unauthorized`, `unavailable` (something is
-missing on this machine) or `failed`. When Nix fails, `explanation` says what
+flake has errors), `forbidden`, `unauthorized`, `limited` (a limit of the
+account or the server is reached, trying again at once does not help),
+`unavailable` (something is missing on this machine) or `failed`. When Nix fails, `explanation` says what
 it means, where it happened and what to do. Misspelt names come with
 suggestions.

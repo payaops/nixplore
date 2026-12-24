@@ -88,7 +88,22 @@ ALTER TABLE mirrors ADD COLUMN service TEXT NOT NULL DEFAULT '';
 `,
 	// Secrets are encrypted from here on, see seal. Older versions would send
 	// them as they are, so they must not open the file.
-	`SELECT 1`}
+	`SELECT 1`, `
+ALTER TABLE users ADD COLUMN minutes INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE usage(
+  job_id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
+  started INTEGER NOT NULL, finished INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX usage_user ON usage(user_id, started);
+CREATE TABLE clouds(
+  user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, provider TEXT NOT NULL, token TEXT NOT NULL, created INTEGER NOT NULL,
+  PRIMARY KEY(user_id, provider)) WITHOUT ROWID;
+CREATE TABLE servers(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
+  flake_id INTEGER REFERENCES flakes ON DELETE SET NULL, unit TEXT NOT NULL, provider TEXT NOT NULL, external TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL UNIQUE, address TEXT NOT NULL DEFAULT '', size TEXT NOT NULL, location TEXT NOT NULL, price TEXT NOT NULL,
+  state TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE INDEX servers_user ON servers(user_id, id);
+`}
 
 // Open opens or creates the database. Tokens and keys in it are encrypted with
 // the key in a file. Without a name for that, it is secret.key next to the

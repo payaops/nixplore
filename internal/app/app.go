@@ -15,12 +15,14 @@ import (
 	"sync"
 
 	"nixplore/internal/catalog"
+	"nixplore/internal/cloud"
 	"nixplore/internal/forge"
 	"nixplore/internal/hosting"
 	"nixplore/internal/jobs"
 	"nixplore/internal/mail"
 	"nixplore/internal/model"
 	"nixplore/internal/nix"
+	"nixplore/internal/runner"
 	"nixplore/internal/store"
 	"nixplore/internal/wizard"
 )
@@ -39,8 +41,12 @@ type Config struct {
 	Parallel int    // jobs at the same time
 
 	SignUp  bool                          // people create their own accounts, by email or with GitHub
+	NewRole store.Role                    // of the accounts that people create; member when empty
 	Mail    *mail.Sender                  // nil when the server sends no messages
 	Clients map[hosting.ID]hosting.Client // logins at other services, as they are registered there
+
+	Builds runner.Source // makes the machines that run Nix; nil to use this one
+	Limits Limits        // for everybody but administrators
 }
 
 // App is a running application.
@@ -53,10 +59,13 @@ type App struct {
 	Jobs    *jobs.Manager
 	Forge   *forge.Client
 	Hosting []*hosting.Service
+	Clouds  []cloud.Provider
 
 	found    findings
 	mails    throttle
 	renewing sync.Mutex // held while tokens of connected accounts change
+	admitted sync.Mutex // held while a job is counted and added
+	held     held
 }
 
 // DataDir is the default place for data.
@@ -110,7 +119,7 @@ func Open(cfg Config) (*App, error) {
 		s.Close()
 		return nil, err
 	}
-	a := &App{Config: cfg, Local: local, Store: s, Catalog: c, Nix: nix.Find(), Forge: &forge.Client{}, Hosting: hosting.Services()}
+	a := &App{Config: cfg, Local: local, Store: s, Catalog: c, Nix: nix.Find(), Forge: &forge.Client{}, Hosting: hosting.Services(), Clouds: cloud.Providers()}
 	c.Nix = a.Nix.Bin
 	a.Jobs = jobs.New(s, filepath.Join(cfg.Dir, "jobs"), cfg.Parallel)
 	a.Jobs.Describe = func(err error) any { return Describe(err) }
@@ -231,6 +240,7 @@ const (
 	NotFound     Code = "not_found"
 	Conflict     Code = "conflict"    // somebody else changed it, or the name is taken
 	Rejected     Code = "rejected"    // the flake has errors
+	Limited      Code = "limited"     // a limit of the account or the server is reached
 	Unavailable  Code = "unavailable" // something is missing on this machine
 	Failed       Code = "failed"      // a command or a remote service failed
 	Internal     Code = "internal"    // a bug
@@ -288,6 +298,8 @@ func Describe(err error) *Problem {
 		return problem(NotFound, "%s", err.Error())
 	case errors.Is(err, store.ErrExists), errors.Is(err, store.ErrConflict):
 		return problem(Conflict, "%s", err.Error())
+	case errors.As(err, new(jobs.ErrTime)):
+		return problem(Limited, "%s", err.Error())
 	case errors.Is(err, nix.ErrMissing):
 		return problem(Unavailable, "Nix is not installed on this machine, so nothing can be locked, evaluated or built here. Install it with: curl -sSfL https://channels.nixos.org/nix-latest/nix-installer | sh -s -- install")
 	case errors.Is(err, context.Canceled), errors.Is(err, jobs.ErrCancelled):

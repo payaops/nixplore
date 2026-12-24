@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -227,7 +228,7 @@ func emailTaken(err error) error {
 
 // signUp creates an account for somebody who has no password.
 func (a *App) signUp(ctx context.Context, name, email string) (*store.User, error) {
-	u, err := a.Store.CreateUser(ctx, name, "", store.Member)
+	u, err := a.Store.CreateUser(ctx, name, "", cmp.Or(a.NewRole, store.Member))
 	if errors.Is(err, store.ErrExists) {
 		return nil, problem(Conflict, "the name %s is taken", name)
 	} else if err != nil {

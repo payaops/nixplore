@@ -18,6 +18,7 @@ import (
 	"nixplore/internal/jobs"
 	"nixplore/internal/model"
 	"nixplore/internal/nix"
+	"nixplore/internal/runner"
 	"nixplore/internal/store"
 	"nixplore/internal/vet"
 )
@@ -222,7 +223,7 @@ func (a *App) CheckFlake(ctx context.Context, in CheckRequest) (*JobView, error)
 	if p.release != nil {
 		title += " " + p.release.Tag()
 	}
-	return a.start(ctx, jobs.Spec{Flake: f.ID, Kind: "check", Title: title, Steps: p.steps()}, func(ctx context.Context, r *jobs.Run) (any, error) {
+	return a.start(ctx, jobs.Spec{Flake: f.ID, Builds: p.level.includes(LevelLock), Kind: "check", Title: title, Steps: p.steps()}, func(ctx context.Context, r *jobs.Run) (any, error) {
 		defer p.close()
 		err := p.do(ctx, r)
 		if p.release != nil && err == nil && len(in.Units) == 0 && p.level.includes(Level(p.release.Level)) {
@@ -247,6 +248,9 @@ type pipeline struct {
 	release *store.Release    // set when the files come from a release and cannot change
 	files   gen.Tree          // of the release
 	dir     string
+	secrets string          // folder for files that must not end up in the Nix store
+	machine *runner.Machine // runs Nix, when that is not this machine
+	rented  bool            // the target only knows the key that nixplore made for the account
 	// platform is what shells and packages are built for, by default the one
 	// of this machine.
 	platform string
@@ -266,7 +270,7 @@ func (a *App) pipeline(ctx context.Context, f *store.Flake, level Level, refs []
 		if err := ActorFrom(ctx).require(store.BuildScope); err != nil {
 			return nil, err
 		}
-		if !a.Nix.Available() {
+		if !a.canNix() {
 			return nil, nix.ErrMissing
 		}
 	}
@@ -329,6 +333,9 @@ func unknownHash(u *model.Unit) bool {
 
 func (p *pipeline) steps() []store.Step {
 	steps := []store.Step{{ID: "vet", Title: "Look for mistakes"}}
+	if p.remote() {
+		steps = append(steps, store.Step{ID: "machine", Title: "Get " + p.a.Builds.Title()})
+	}
 	if p.level.includes(LevelCode) {
 		steps = append(steps, store.Step{ID: "code", Title: "Generate the code"})
 	}
@@ -360,8 +367,13 @@ func (p *pipeline) steps() []store.Step {
 }
 
 func (p *pipeline) close() {
-	if p.dir != "" {
-		os.RemoveAll(p.dir)
+	if p.machine != nil {
+		p.machine.Close()
+	}
+	for _, d := range []string{p.dir, p.secrets} {
+		if d != "" {
+			os.RemoveAll(d)
+		}
 	}
 }
 
@@ -388,20 +400,27 @@ func (p *pipeline) set(u *model.Unit, change func(*store.UnitResult)) {
 	change(r)
 }
 
-// workspace writes the files of the flake to a fresh folder.
-func (p *pipeline) workspace(tree gen.Tree) error {
-	if p.dir == "" {
-		base := filepath.Join(p.a.Dir, "work")
-		if err := os.MkdirAll(base, 0o700); err != nil {
-			return err
-		}
-		dir, err := os.MkdirTemp(base, "")
-		if err != nil {
-			return err
-		}
-		p.dir = dir
+// folder makes a temporary folder next to the data.
+func (p *pipeline) folder() (string, error) {
+	base := filepath.Join(p.a.Dir, "work")
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return "", err
 	}
-	return WriteTree(p.dir, tree)
+	return os.MkdirTemp(base, "")
+}
+
+// workspace writes the files of the flake to a fresh folder.
+func (p *pipeline) workspace(ctx context.Context, tree gen.Tree) error {
+	if p.dir == "" {
+		var err error
+		if p.dir, err = p.folder(); err != nil {
+			return err
+		}
+	}
+	if err := WriteTree(p.dir, tree); err != nil {
+		return err
+	}
+	return p.push(ctx, p.dir)
 }
 
 // WriteTree writes files below a folder.
@@ -457,6 +476,9 @@ func (p *pipeline) do(ctx context.Context, r *jobs.Run) error {
 	if err != nil || p.level == LevelVet {
 		return err
 	}
+	if err := p.start(ctx, r); err != nil {
+		return err
+	}
 	if err := r.Do(ctx, "code", func(log func(string)) (string, error) { return p.code(ctx, log) }); err != nil {
 		return err
 	}
@@ -483,16 +505,16 @@ func (p *pipeline) do(ctx context.Context, r *jobs.Run) error {
 	if failed != nil || !p.level.includes(LevelBuild) {
 		return failed
 	}
-	platforms := p.a.Nix.Platforms(ctx)
+	platforms := p.nix().Platforms(ctx)
 	builds := func(id string, work func(context.Context, *model.Unit, func(string)) (string, error)) func(*model.Unit) error {
 		return func(u *model.Unit) error {
 			if gen.BuildAttr(p.f.Doc, u) == "" {
 				return nil
 			}
 			if s := gen.System(p.f.Doc, u); !platforms[s] {
-				r.Set(id+u.Ref(), store.Skipped, "this machine cannot build for "+s)
+				r.Set(id+u.Ref(), store.Skipped, "no machine here can build for "+s)
 				if len(p.units) == 1 {
-					return problem(Unavailable, "this machine cannot build for %s", s)
+					return problem(Unavailable, "no machine here can build for %s", s)
 				}
 				return nil
 			}
@@ -565,7 +587,7 @@ func (p *pipeline) code(ctx context.Context, log func(string)) (string, error) {
 			return "", err
 		}
 	}
-	if err := p.workspace(tree); err != nil {
+	if err := p.workspace(ctx, tree); err != nil {
 		return "", err
 	}
 	var files []string
@@ -576,13 +598,13 @@ func (p *pipeline) code(ctx context.Context, log func(string)) (string, error) {
 		log(f.Path)
 	}
 	note := plural(len(tree), "file")
-	if !p.a.Nix.Available() {
-		return note + ", not parsed because Nix is not installed", nil
-	}
-	if ActorFrom(ctx).require(store.BuildScope) != nil {
+	if p.a.Builds != nil && p.machine == nil || ActorFrom(ctx).require(store.BuildScope) != nil {
 		return note, nil
 	}
-	_, err := p.a.Nix.Run(ctx, nix.Command{Name: "nix-instantiate", Args: append([]string{"--parse", "--quiet", "--"}, prefixed("./", files)...), Dir: p.dir})
+	if !p.nix().Available() {
+		return note + ", not parsed because Nix is not installed", nil
+	}
+	_, err := p.nix().Run(ctx, nix.Command{Name: "nix-instantiate", Args: append([]string{"--parse", "--quiet", "--"}, prefixed("./", files)...), Dir: p.dir})
 	return note, err
 }
 
@@ -596,7 +618,10 @@ func prefixed(prefix string, list []string) []string {
 
 // lock completes flake.lock, or updates inputs, and keeps the result.
 func (p *pipeline) lock(ctx context.Context, log func(string), update []string) (string, error) {
-	if err := p.a.Nix.Lock(ctx, p.dir, update, log); err != nil {
+	if err := p.nix().Lock(ctx, p.dir, update, log); err != nil {
+		return "", err
+	}
+	if err := p.pull(ctx, filepath.Join(p.dir, "flake.lock")); err != nil {
 		return "", err
 	}
 	data, err := os.ReadFile(filepath.Join(p.dir, "flake.lock"))
@@ -643,7 +668,7 @@ func (p *pipeline) hashes(ctx context.Context, name string, log func(string)) (s
 			field = "deps_hash"
 			attr = set + "." + map[string]string{"go": "goModules", "rust": "cargoDeps", "node": "npmDeps"}[u.Package.Builder]
 		}
-		_, err := p.a.Nix.Build(ctx, p.dir, []string{attr}, log)
+		_, err := p.nix().Build(ctx, p.dir, []string{attr}, log)
 		var e *nix.Error
 		if err == nil {
 			return "", problem(Failed, "Nix accepted the unknown hash of %s", attr)
@@ -702,7 +727,7 @@ func (p *pipeline) change(ctx context.Context, c model.Change, summary string) e
 	if err != nil {
 		return err
 	}
-	return p.workspace(tree)
+	return p.workspace(ctx, tree)
 }
 
 // unhashed lists packages with unknown hashes that the checked units are or
@@ -728,7 +753,7 @@ func (p *pipeline) unhashed() []*model.Unit {
 func (p *pipeline) system(ctx context.Context, u *model.Unit) string {
 	here := p.platform
 	if here == "" {
-		here = p.a.Nix.System(ctx)
+		here = p.nix().System(ctx)
 	}
 	if u.System == "" && (u.Kind == model.Package || u.Kind == model.Shell) && (len(p.f.Doc.Systems) == 0 || slices.Contains(p.f.Doc.Systems, here)) && slices.Contains(model.Systems, here) {
 		return here
@@ -759,7 +784,7 @@ func (p *pipeline) eval(ctx context.Context, u *model.Unit, log func(string)) (s
 	if u.Kind == model.Module {
 		err = p.evalModule(ctx, u, both)
 	} else {
-		drv, err = p.a.Nix.Drv(ctx, p.dir, p.attr(ctx, u), both)
+		drv, err = p.nix().Drv(ctx, p.dir, p.attr(ctx, u), both)
 	}
 	if err != nil {
 		return "", err
@@ -795,13 +820,13 @@ func (p *pipeline) evalModule(ctx context.Context, u *model.Unit, log func(strin
 	}
 	missing := map[model.Kind]string{model.Home: "home-manager", model.Darwin: "nix-darwin", model.SystemManager: "system-manager"}[u.Module.Target]
 	expr = `let flake = builtins.getFlake "path:` + p.dir + `"; input = name: flake.inputs.${name} or (builtins.getFlake "` + inputURL(p.f.Doc, missing) + `"); in ` + expr
-	_, err := p.a.Nix.Run(ctx, nix.Command{Args: []string{"eval", "--impure", "--raw", "--expr", expr}, Log: log})
+	_, err := p.nix().Run(ctx, nix.Command{Args: []string{"eval", "--impure", "--raw", "--expr", expr}, Log: log})
 	return err
 }
 
 func (p *pipeline) build(ctx context.Context, u *model.Unit, log func(string)) (string, error) {
 	attr := p.attr(ctx, u)
-	if plan, err := p.a.Nix.DryRun(ctx, p.dir, []string{attr}); err == nil && !plan.Unnecessary {
+	if plan, err := p.nix().DryRun(ctx, p.dir, []string{attr}); err == nil && !plan.Unnecessary {
 		log(fmt.Sprintf("%s to build, %s to download (%.0f MiB)", plural(len(plan.Build), "derivation"), plural(plan.Fetch, "path"), plan.DownloadMiB))
 	}
 	started := time.Now()
@@ -813,12 +838,21 @@ func (p *pipeline) build(ctx context.Context, u *model.Unit, log func(string)) (
 	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
 		return "", err
 	}
+	there := link
+	if p.machine != nil {
+		there = p.dir + "-result"
+	}
 	// The link keeps the result from being collected as garbage.
-	out, err := p.a.Nix.BuildLink(ctx, p.dir, attr, link, log)
+	out, err := p.nix().BuildLink(ctx, p.dir, attr, there, log)
 	if err != nil {
 		return "", err
 	}
-	size, _ := p.a.Nix.ClosureSize(ctx, out)
+	if p.machine != nil && p.images[u.Ref()] != "" {
+		if err := p.fetch(ctx, out, link, log); err != nil {
+			return "", err
+		}
+	}
+	size, _ := p.nix().ClosureSize(ctx, out)
 	mib := float64(size) / (1 << 20)
 	p.set(u, func(r *store.UnitResult) { r.Out, r.SizeMiB, r.Seconds = out, mib, time.Since(started).Seconds() })
 	log(out)
@@ -859,14 +893,24 @@ func (a *App) UpdateLock(ctx context.Context, in LockRequest) (*JobView, error) 
 	if err != nil {
 		return nil, err
 	}
-	steps := append([]store.Step{{ID: "update", Title: "Update the inputs"}}, p.steps()...)
-	return a.start(ctx, jobs.Spec{Flake: f.ID, Kind: "update", Title: "Update " + strings.Join(append([]string{"inputs"}, in.Inputs...), " "), Steps: steps}, func(ctx context.Context, r *jobs.Run) (any, error) {
+	steps := p.steps()
+	at := slices.IndexFunc(steps, func(s store.Step) bool { return s.ID == "machine" }) // it has to come first
+	first := []store.Step{}
+	if at >= 0 {
+		first = append(first, steps[at])
+		steps = slices.Delete(steps, at, at+1)
+	}
+	steps = append(append(first, store.Step{ID: "update", Title: "Update the inputs"}), steps...)
+	return a.start(ctx, jobs.Spec{Flake: f.ID, Builds: true, Kind: "update", Title: "Update " + strings.Join(append([]string{"inputs"}, in.Inputs...), " "), Steps: steps}, func(ctx context.Context, r *jobs.Run) (any, error) {
 		defer p.close()
 		old := f.Lock
+		if err := p.start(ctx, r); err != nil {
+			return nil, err
+		}
 		err := r.Do(ctx, "update", func(log func(string)) (string, error) {
 			tree, err := Draft(p.f)
 			if err == nil {
-				err = p.workspace(tree)
+				err = p.workspace(ctx, tree)
 			}
 			if err != nil {
 				return "", err

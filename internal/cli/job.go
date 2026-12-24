@@ -30,12 +30,14 @@ func (c *cli) follow(ctx context.Context, j *app.JobView) error {
 			fmt.Fprintln(c.err, p.s.dim(fmt.Sprintf("Job %d on the server", id)))
 		}
 	}
-	from := int64(0)
+	from, seen := int64(0), ""
 	for {
 		var v *app.JobView
 		var err error
 		if c.json {
 			v, err = get(ctx, app.JobRequest{Wait: 60, NoLog: true})
+		} else if seen != "" {
+			v, err = get(ctx, app.JobRequest{From: from, Tail: -1, Seen: seen, Wait: 25})
 		} else {
 			v, err = get(ctx, app.JobRequest{From: from, Tail: -1})
 		}
@@ -46,7 +48,7 @@ func (c *cli) follow(ctx context.Context, j *app.JobView) error {
 			return err
 		}
 		if !c.json {
-			from = v.Next
+			from, seen = v.Next, v.Seen
 			p.show(v)
 		}
 		if v.Status.Done() {
@@ -57,12 +59,9 @@ func (c *cli) follow(ctx context.Context, j *app.JobView) error {
 			}
 			return c.finished(v, p)
 		}
-		pause := 200 * time.Millisecond
-		if !c.backend.local() {
-			pause = time.Second
-		}
-		if c.json {
-			pause = 0
+		pause := time.Duration(0)
+		if !c.json && seen == "" {
+			pause = time.Second // an older server, whose answers do not wait for news
 		}
 		select {
 		case <-ctx.Done():
@@ -72,10 +71,15 @@ func (c *cli) follow(ctx context.Context, j *app.JobView) error {
 	}
 }
 
-// interrupted stops a job of this process. Jobs on a server continue.
+// interrupted stops a job of this process. Jobs on a server continue, and so
+// do those that somebody only looks at.
 func (c *cli) interrupted(id int64) error {
+	if c.looking {
+		fmt.Fprintf(c.err, "\nThe job continues. Go on with: nixplore job follow %d\n", id)
+		return exit(exitInterrupted)
+	}
 	if !c.backend.local() {
-		fmt.Fprintf(c.err, "\nThe job continues on the server. Look at it with: nixplore job show %d\n", id)
+		fmt.Fprintf(c.err, "\nThe job continues on the server. Go on with: nixplore job follow %d\n", id)
 		return exit(exitInterrupted)
 	}
 	fmt.Fprintln(c.err, "\nStopping")
@@ -95,12 +99,19 @@ type progress struct {
 }
 
 func (p *progress) show(v *app.JobView) {
-	w := p.c.err
+	p.steps(v, true)
 	for _, l := range v.Log {
 		p.log(l)
 	}
+	p.steps(v, false)
+}
+
+// steps prints what changed about the steps. Those that begin come before
+// their output, all others after it.
+func (p *progress) steps(v *app.JobView, begin bool) {
+	w := p.c.err
 	for _, st := range v.Steps {
-		if p.shown[st.ID] == st.Status {
+		if p.shown[st.ID] == st.Status || begin != (st.Status == store.Running) {
 			continue
 		}
 		p.shown[st.ID] = st.Status

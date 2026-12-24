@@ -318,3 +318,103 @@ func TestSecrets(t *testing.T) {
 	defer s.Close()
 	check(s)
 }
+
+func TestUsage(t *testing.T) {
+	ctx := context.Background()
+	s := must[*Store](t)(Open(filepath.Join(t.TempDir(), "x.db"), ""))
+	defer s.Close()
+	a, b := must[*User](t)(s.CreateUser(ctx, "a", "", Builder)), must[*User](t)(s.CreateUser(ctx, "b", "", Builder))
+	since := time.Now().Add(-24 * time.Hour)
+	for job, u := range []*User{a, a, b} {
+		if err := s.StartUsage(ctx, u.ID, int64(job+1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	minutes := func(minutes ...int) {
+		t.Helper()
+		for i, m := range minutes {
+			if _, err := s.db.Exec("UPDATE usage SET started = started - ? WHERE job_id = ?", (time.Duration(m) * time.Minute).Milliseconds(), i+1); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	minutes(10, 20, 40)
+	if err := errors.Join(s.EndUsage(ctx, 1), s.EndUsage(ctx, 1)); err != nil {
+		t.Fatal(err)
+	}
+	near := func(got time.Duration, want int) {
+		t.Helper()
+		if d := got - time.Duration(want)*time.Minute; d < 0 || d > time.Minute {
+			t.Errorf("%s instead of %d minutes", got, want)
+		}
+	}
+	near(must[time.Duration](t)(s.Usage(ctx, a.ID, since)), 30) // one still runs
+	near(must[time.Duration](t)(s.Usage(ctx, 0, since)), 70)
+	near(must[time.Duration](t)(s.Usage(ctx, a.ID, time.Now().Add(-5*time.Minute))), 10)
+	if err := errors.Join(s.DropUsage(ctx, 1), s.DropUsage(ctx, 2)); err != nil { // only the one that did not end
+		t.Fatal(err)
+	}
+	near(must[time.Duration](t)(s.Usage(ctx, a.ID, since)), 10)
+
+	a.Minutes = -1
+	if err := s.UpdateUser(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if u := must[*User](t)(s.User(ctx, "a")); u.Minutes != -1 {
+		t.Errorf("%+v", u)
+	}
+}
+
+func TestClouds(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "x.db")
+	s := must[*Store](t)(Open(path, ""))
+	defer s.Close()
+	a, b := must[*User](t)(s.CreateUser(ctx, "a", "", Builder)), must[*User](t)(s.CreateUser(ctx, "b", "", Builder))
+	if _, err := s.CloudToken(ctx, a.ID, "hetzner"); !errors.Is(err, ErrNotFound) {
+		t.Error(err)
+	}
+	for _, token := range []string{"first-token", "second-token"} {
+		if err := s.ConnectCloud(ctx, a.ID, "hetzner", token); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if x := must[string](t)(s.CloudToken(ctx, a.ID, "hetzner")); x != "second-token" {
+		t.Error(x)
+	}
+	if _, err := s.CloudToken(ctx, b.ID, "hetzner"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("somebody else gets the token: %v", err)
+	}
+	for _, f := range []string{path, path + "-wal"} {
+		if data, _ := os.ReadFile(f); strings.Contains(string(data), "second-token") {
+			t.Errorf("%s has the token as plain text", f)
+		}
+	}
+	f, err := s.CreateFlake(ctx, a.ID, &model.Flake{Name: "y"}, "", Private, "k9", "", "Created")
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := must[Server](t)(s.AddServer(ctx, Server{UserID: a.ID, FlakeID: f.ID, Unit: "nixos/box", Provider: "hetzner", Name: "box-1", Size: "s", Location: "l", Price: "€4", State: "creating"}))
+	if _, err := s.Server(ctx, b.ID, "box-1"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("somebody else sees the server: %v", err)
+	}
+	x.External, x.Address = "42", "192.0.2.1"
+	if err := errors.Join(s.UpdateServer(ctx, x), s.FailServers(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	if l := must[[]Server](t)(s.Servers(ctx, a.ID)); len(l) != 1 || l[0].Flake != "a/y" {
+		t.Errorf("%+v", l)
+	}
+	if err := s.DeleteFlake(ctx, f.ID); err != nil { // the server stays
+		t.Fatal(err)
+	}
+	if l := must[[]Server](t)(s.Servers(ctx, a.ID)); len(l) != 1 || l[0].Flake != "" || l[0].State != "failed" || l[0].External != "42" || l[0].Created.IsZero() {
+		t.Errorf("%+v", l)
+	}
+	if err := errors.Join(s.DeleteServer(ctx, x.ID), s.DisconnectCloud(ctx, a.ID, "hetzner")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DisconnectCloud(ctx, a.ID, "hetzner"); !errors.Is(err, ErrNotFound) {
+		t.Error(err)
+	}
+}

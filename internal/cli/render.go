@@ -379,6 +379,68 @@ func (c *cli) print(v any) error {
 		c.printf("\nConnect one with: nixplore account connect SERVICE --token @FILE\n")
 	case *app.Connection:
 		c.printf("%s Connected %s at %s. Create a mirror with: nixplore mirror create FLAKE %s\n", s.green("✓"), s.bold(v.Login), v.Title, v.Service)
+	case *app.CloudList:
+		var rows [][]string
+		for _, x := range v.Clouds {
+			state := "not connected"
+			if x.Connected {
+				state = "connected"
+			}
+			rows = append(rows, []string{string(x.Provider), x.Title, state})
+		}
+		c.table(rows, s.bold, nil, s.dim)
+		for _, x := range v.Clouds {
+			if !x.Connected {
+				c.printf("\n%s\n", wrap(fmt.Sprintf("Connect %s with: nixplore cloud connect %s --token @FILE", x.Title, x.Provider), 80))
+				c.printf("%s\n", s.dim("Create the token with "+x.TokenRights+" at "+x.TokenPage))
+			}
+		}
+	case *app.Cloud:
+		c.printf("%s Connected %s. See what it offers with: nixplore cloud sizes %s\n", s.green("✓"), v.Title, v.Provider)
+	case *app.SizeList:
+		rows := [][]string{{"SIZE", "CORES", "MEMORY", "DISK", "PLATFORM", "PRICE", "LOCATIONS"}}
+		for _, x := range v.Sizes {
+			best, _ := x.Offer("")
+			var places []string
+			for _, o := range x.Offers {
+				places = append(places, o.Location)
+			}
+			rows = append(rows, []string{x.ID, fmt.Sprint(x.Cores), fmt.Sprintf("%.0f GiB", float64(x.MemoryMiB)/1024), fmt.Sprintf("%d GB", x.DiskGB), x.System, "from " + best.Price(), strings.Join(places, " ")})
+		}
+		c.table(rows, s.bold)
+		c.printf("\nCreate one with: nixplore cloud create FLAKE UNIT --provider %s --size SIZE\n", v.Provider)
+	case *app.ServerList:
+		if len(v.Servers) == 0 {
+			c.printf("nixplore has created no servers for you.\n")
+			return nil
+		}
+		var rows [][]string
+		for _, x := range v.Servers {
+			rows = append(rows, []string{x.Name, x.State, x.Address, strings.TrimSpace(x.Flake + " " + x.Unit), x.Provider + " " + x.Size + " " + x.Location, x.Price})
+		}
+		c.table(rows, s.bold)
+	case *app.Usage:
+		of := func(limit int, unit string) string {
+			if limit <= 0 {
+				return " " + unit + ", without a limit"
+			}
+			return fmt.Sprintf(" of %d %s", limit, unit)
+		}
+		count := func(n int) string {
+			if n <= 0 {
+				return ""
+			}
+			return fmt.Sprint(n)
+		}
+		most, keep := "", ""
+		if v.JobMinutes > 0 {
+			most = fmt.Sprintf("%d minutes at most", v.JobMinutes)
+		}
+		if v.KeepDays > 0 {
+			keep = fmt.Sprintf("for %d days", v.KeepDays)
+		}
+		c.pairs("used in 24 hours", fmt.Sprintf("%.0f", v.Used)+of(v.Minutes, "minutes"), "each job", most, "jobs at the same time", count(v.Jobs), "jobs that wait or run", count(v.Waiting),
+			"images", fmt.Sprintf("%.0f", v.Stored)+of(v.StorageMiB, "MiB"), "images are kept", keep, "builds run on", v.On)
 	case *app.Me:
 		git := v.GitName
 		if v.GitEmail != "" {
@@ -388,7 +450,7 @@ func (c *cli) print(v any) error {
 		if n == "" {
 			n = "not installed"
 		}
-		c.pairs("account", v.Name, "email", v.Email, "role", string(v.Role), "scope", string(v.Scope), "commits as", git, "Nix", n, "nixplore", v.Version)
+		c.pairs("account", v.Name, "email", v.Email, "role", string(v.Role), "scope", string(v.Scope), "commits as", git, "Nix", n, "builds run on", v.BuildsOn, "nixplore", v.Version)
 	case *app.TokenList:
 		var rows [][]string
 		for _, t := range v.Tokens {
@@ -400,7 +462,13 @@ func (c *cli) print(v any) error {
 	case *app.UserList:
 		var rows [][]string
 		for _, u := range v.Users {
-			rows = append(rows, []string{u.Name, string(u.Role), "since " + u.Created.Local().Format("2006-01-02")})
+			minutes := ""
+			if u.Minutes > 0 {
+				minutes = fmt.Sprintf("%d minutes a day", u.Minutes)
+			} else if u.Minutes < 0 {
+				minutes = "no limit for minutes"
+			}
+			rows = append(rows, []string{u.Name, string(u.Role), "since " + u.Created.Local().Format("2006-01-02"), minutes})
 		}
 		c.table(rows, s.bold)
 	case *app.UserResult:

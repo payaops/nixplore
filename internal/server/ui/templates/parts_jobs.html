@@ -1,7 +1,7 @@
 {{/* job: everything about a job. It is drawn again when the job ends. */}}
 {{define "job"}}<div id="job" class="stack">
   <div class="title">
-    <h1 class="row">{{template "status-icon" .Status}} {{.Title}}</h1>
+    <h1 class="row"><span id="job-state">{{template "status-icon" .Status}}</span> {{.Title}}</h1>
     <span class="end row">
       {{if .Status.Done}}<span class="muted small">{{ago .Finished}}</span>{{else}}<form method="post" action="/jobs/{{.ID}}/cancel"><button class="btn sm red">{{icon "stop"}} Cancel</button></form>{{end}}
     </span>
@@ -16,15 +16,16 @@
       <div class="log" id="log-{{.ID}}"{{if eq (print .Status) "running"}} data-follow{{end}}>{{range .Log}}<div>{{.Text}}</div>{{end}}</div>
     </details>{{else}}<div class="box-row muted">Waiting for another job to finish.</div>{{end}}
   </div>
-  {{if not .Status.Done}}{{template "job-poll" .JobView}}{{end}}
+  {{if not .Status.Done}}{{template "job-poll" dict "Job" .JobView "Pause" 0}}{{end}}
 </div>{{end}}
 
-{{define "job-poll"}}<div id="poll" hx-get="/jobs/{{.ID}}/more?from={{.Next}}&amp;steps={{len .Job.Steps}}" hx-trigger="load delay:900ms" hx-target="this" hx-swap="outerHTML" hx-indicator="#poll"></div>{{end}}
+{{/* job-poll: Job, Pause. Its request waits for news, see app.js for what happens when nobody looks. */}}
+{{define "job-poll"}}<div id="poll" hx-get="/jobs/{{.Job.ID}}/more?from={{.Job.Next}}&amp;steps={{len .Job.Steps}}&amp;seen={{.Job.Seen}}" hx-trigger="load{{with .Pause}} delay:{{.}}s{{end}}, again" hx-target="this" hx-swap="outerHTML" hx-indicator="#poll"></div>{{end}}
 
 {{define "job-step-head"}}<summary id="head-{{.ID}}" data-status="{{.Status}}">{{template "status-icon" .Status}}<span class="grow">{{.Title}}{{with .Note}} <span class="muted small break">{{.}}</span>{{end}}</span><span class="muted small nowrap">{{seconds .Seconds}}</span>{{icon "chevron-right" "chev"}}</summary>{{end}}
 
-{{/* job-more: Job, Steps, Logs. Everything but the first element is swapped out of band. */}}
-{{define "job-more"}}{{template "job-poll" .Job}}
+{{/* job-more: Job, Pause, Steps, Logs. Everything but the first element is swapped out of band. */}}
+{{define "job-more"}}{{template "job-poll" .}}<span id="job-state" hx-swap-oob="true">{{template "status-icon" .Job.Status}}</span>
 {{range .Steps}}<summary id="head-{{.ID}}" data-status="{{.Status}}" hx-swap-oob="true">{{template "status-icon" .Status}}<span class="grow">{{.Title}}{{with .Note}} <span class="muted small break">{{.}}</span>{{end}}</span><span class="muted small nowrap">{{seconds .Seconds}}</span>{{icon "chevron-right" "chev"}}</summary>
 {{with index $.Logs .ID}}<div hx-swap-oob="beforeend:#log-{{(index . 0).Step}}">{{range .}}<div>{{.Text}}</div>{{end}}</div>{{end}}{{end}}{{end}}
 

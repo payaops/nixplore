@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"nixplore/internal/catalog/catalogtest"
+	"nixplore/internal/cloud"
 	"nixplore/internal/jobs"
 	"nixplore/internal/known"
 	"nixplore/internal/model"
@@ -461,6 +462,18 @@ func TestCheckWithNix(t *testing.T) {
 		if p.Unit != "devshell/bad" || p.Explanation == nil || p.Explanation.Subject != "nope" || !strings.Contains(steps(j), "eval:devshell/default=succeeded") || !strings.Contains(steps(j), "eval:module/h=succeeded") || !strings.Contains(steps(j), "eval:module/m=succeeded") {
 			t.Errorf("%s\n%s", j.Error, logText(j.Log))
 		}
+	})
+	t.Run("cloud", func(t *testing.T) { // what is added for a rented server
+		t.Parallel()
+		a, ctx := open(t, true)
+		call[*FlakeView](t, a, ctx, "create_flake", `{"name":"x","units":[{"kind":"nixos","name":"a","options":[`+login1+`]},{"kind":"nixos","name":"b","options":[`+login1+`]}]}`)
+		doc := must(a.Find(ctx, "x")).Doc
+		for i, static := range []bool{false, true} {
+			changes, _ := json.Marshal(cloudChanges(doc.Units[i], cloud.About{StaticNetwork: static}))
+			call[*EditResult](t, a, ctx, "edit_flake", `{"flake":"x","changes":`+string(changes)+`}`)
+		}
+		j := finish(t, a, ctx, call[*JobView](t, a, ctx, "check_flake", `{"flake":"x"}`), store.Succeeded)
+		t.Log(steps(j), string(j.Result))
 	})
 	t.Run("release", func(t *testing.T) {
 		t.Parallel()

@@ -14,7 +14,7 @@ func init() {
 		Description: "Lists the latest checks, builds, releases and deployments."}, (*App).ListJobs)
 	register(Op{Name: "get_job", Title: "Follow a job", Group: "Jobs", Use: "job show ID", Idempotent: true,
 		Description: "Shows the state of a job with its log. With wait the call returns when the job is finished or when the time is over. " +
-			"Pass next as from to get only new lines."}, (*App).GetJob)
+			"Pass next as from to get only new lines, and also seen to return as soon as there are any or a step changes."}, (*App).GetJob)
 	register(Op{Name: "cancel_job", Title: "Cancel a job", Group: "Jobs", Use: "job cancel ID", Scope: store.WriteScope, Idempotent: true,
 		Description: "Stops a running job."}, (*App).CancelJob)
 }
@@ -24,6 +24,7 @@ type JobView struct {
 	*store.Job
 	Log  []jobs.Line `json:"log,omitempty"`
 	Next int64       `json:"next,omitempty" jsonschema:"position in the log to continue from"`
+	Seen string      `json:"seen,omitempty" jsonschema:"state of the steps; pass it as seen to wait for the next change"`
 }
 
 // maxWait limits how long a request is kept open.
@@ -36,6 +37,11 @@ func (a *App) start(ctx context.Context, spec jobs.Spec, work func(context.Conte
 		return nil, problem(Unauthorized, "log in first")
 	}
 	spec.User = x.User.ID
+	a.admitted.Lock()
+	defer a.admitted.Unlock()
+	if err := a.admit(ctx, x, &spec); err != nil {
+		return nil, err
+	}
 	j, err := a.Jobs.Start(ctx, spec, func(ctx context.Context, r *jobs.Run) (any, error) { return work(WithActor(ctx, x), r) })
 	if err != nil {
 		return nil, err
@@ -86,6 +92,7 @@ type JobRequest struct {
 	ID    int64  `json:"id" jsonschema:"number of the job"`
 	Wait  int    `json:"wait,omitempty" jsonschema:"seconds to wait for the end of the job, at most 600"`
 	From  int64  `json:"from,omitempty" jsonschema:"position in the log to start from, see next"`
+	Seen  string `json:"seen,omitempty" jsonschema:"with wait: return already when the state differs from this one or when there is more log after from"`
 	Step  string `json:"step,omitempty" jsonschema:"only the log of this step"`
 	Tail  int    `json:"tail,omitempty" jsonschema:"only this many of the last lines, 60 by default; -1 for all"`
 	NoLog bool   `json:"no_log,omitempty" jsonschema:"leave out the log"`
@@ -98,13 +105,30 @@ func (a *App) GetJob(ctx context.Context, in JobRequest) (*JobView, error) {
 		return nil, err
 	}
 	if in.Wait > 0 && !j.Status.Done() {
-		limited, cancel := context.WithTimeout(ctx, time.Duration(min(in.Wait, maxWait))*time.Second)
-		defer cancel()
-		if j, err = a.Jobs.Wait(limited, in.ID); err != nil {
+		limited, done, err := a.hold(ctx, in.Wait)
+		if err != nil {
+			return nil, err
+		}
+		defer done()
+		if in.Seen == "" {
+			j, err = a.Jobs.Wait(limited, in.ID)
+		} else {
+			from := in.From
+			if in.NoLog {
+				from = -1
+			}
+			j, err = a.Jobs.News(limited, in.ID, from, in.Seen)
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, problem(NotFound, "job %d was deleted together with its flake", in.ID)
+		} else if err != nil {
 			return nil, err
 		}
 	}
 	v := &JobView{Job: j, Next: in.From}
+	if !j.Status.Done() {
+		v.Seen = jobs.Seen(j)
+	}
 	if in.NoLog {
 		return v, nil
 	}

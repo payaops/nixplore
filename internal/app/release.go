@@ -111,7 +111,7 @@ func (a *App) CreateRelease(ctx context.Context, in ReleaseRequest) (*JobView, e
 	}
 	if in.Until == "" {
 		in.Until = LevelCode
-		if a.Nix.Available() && ActorFrom(ctx).Allowed(store.BuildScope) {
+		if a.canNix() && ActorFrom(ctx).Allowed(store.BuildScope) {
 			in.Until = LevelEval
 		}
 	}
@@ -131,7 +131,7 @@ func (a *App) CreateRelease(ctx context.Context, in ReleaseRequest) (*JobView, e
 	for _, m := range mirrors {
 		steps = append(steps, store.Step{ID: fmt.Sprintf("mirror:%d", m.ID), Title: "Push to " + m.URL})
 	}
-	return a.start(ctx, jobs.Spec{Flake: f.ID, Kind: "release", Title: fmt.Sprintf("Release v%d", f.Releases+1), Steps: steps}, func(ctx context.Context, r *jobs.Run) (any, error) {
+	return a.start(ctx, jobs.Spec{Flake: f.ID, Builds: p.level.includes(LevelLock), Kind: "release", Title: fmt.Sprintf("Release v%d", f.Releases+1), Steps: steps}, func(ctx context.Context, r *jobs.Run) (any, error) {
 		defer p.close()
 		if err := p.do(ctx, r); err != nil {
 			return nil, err
@@ -479,7 +479,7 @@ func (a *App) BuildImage(ctx context.Context, in ImageRequest) (*JobView, error)
 		p.f, p.units = &g, []*model.Unit{u}
 	}
 	p.images[u.Ref()] = in.Format
-	return a.start(ctx, jobs.Spec{Flake: f.ID, Kind: "image", Title: "Build " + u.Name + " as " + im.Title, Steps: p.steps()}, func(ctx context.Context, r *jobs.Run) (any, error) {
+	return a.start(ctx, jobs.Spec{Flake: f.ID, Builds: true, Kind: "image", Title: "Build " + u.Name + " as " + im.Title, Steps: p.steps()}, func(ctx context.Context, r *jobs.Run) (any, error) {
 		defer p.close()
 		if err := p.do(ctx, r); err != nil {
 			return nil, err
@@ -522,7 +522,11 @@ func (a *App) ResultFile(f *store.Flake, link, path string) (string, error) {
 		return "", missing
 	}
 	file, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash("/"+path)))
-	if err != nil || !strings.HasPrefix(file, "/nix/store/") {
+	if err != nil {
+		return "", missing
+	}
+	// Either the store has it, or it was copied from the machine that built it.
+	if own, err := filepath.EvalSymlinks(a.resultDir(f)); err != nil || !strings.HasPrefix(file, "/nix/store/") && !strings.HasPrefix(file, own+"/") {
 		return "", missing
 	}
 	return file, nil

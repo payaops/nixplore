@@ -4,6 +4,11 @@
   <button type="button" class="btn quiet icon-only sm" data-close aria-label="Close">{{icon "x"}}</button>
 </div>{{end}}
 
+{{/* live: what the page shows, and what happened since then */}}
+{{define "live"}}<div id="live" hidden{{if .Swap}} hx-swap-oob="true"{{end}} data-seen="{{.Seen}}"{{with .URL}} data-url="{{.}}"{{end}}{{with .Changed}} data-changed="{{.}}"{{end}}>{{with .Notice}}<template><div class="flash {{.Kind}}" role="status">{{if eq .Kind "warn"}}{{icon "alert"}}{{else}}{{icon "info"}}{{end}}
+  <div class="grow markdown">{{md .Text}}</div>{{if $.Redraw}}<button type="button" class="btn sm" data-redraw>Show it</button>{{end}}
+  <button type="button" class="btn quiet icon-only sm" data-close aria-label="Close">{{icon "x"}}</button></div></template>{{end}}</div>{{end}}
+
 {{define "problem"}}<div class="flash error" role="alert">{{icon "alert"}}
   <div class="grow stack-sm">
     <p class="strong">{{upper .Message}}</p>

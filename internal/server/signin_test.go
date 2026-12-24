@@ -325,6 +325,14 @@ func TestGitHubLogin(t *testing.T) {
 		t.Errorf("%+v %v", u, err)
 	}
 
+	// The server can let everybody build.
+	s.app.NewRole = store.Builder
+	f.id, f.login, f.emails = 9, "maker", `[{"email":"maker@example.org","primary":true,"verified":true}]`
+	f.visitor(s).get("/login/github").is(200)
+	if u, err := s.app.Store.User(s.ctx, "maker"); err != nil || !u.CanBuild() || u.IsAdmin() {
+		t.Errorf("%+v %v", u, err)
+	}
+
 	// It is the only way in, so it stays.
 	b.post("/settings/disconnect", "service", "github").is(422).has("only way to log in")
 	b.post("/settings/password", "password", "a new long password", "again", "a new long password").is(200)

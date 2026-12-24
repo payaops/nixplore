@@ -13,10 +13,17 @@
         );
     in
     {
-      packages = eachSystem (pkgs: rec {
-        nixplore = pkgs.callPackage ./nix/package.nix { };
-        default = nixplore;
-      });
+      packages = eachSystem (
+        pkgs:
+        rec {
+          nixplore = pkgs.callPackage ./nix/package.nix { };
+          default = nixplore;
+        }
+        // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          # The virtual machine for builds, see services.nixplore.builds.
+          build-machine = (pkgs.nixos [ ./nix/machine.nix ]).config.system.build.buildMachine;
+        }
+      );
 
       overlays.default = final: _: { nixplore = final.callPackage ./nix/package.nix { }; };
 

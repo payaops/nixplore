@@ -99,6 +99,7 @@ func (s *Server) webRoutes(m *http.ServeMux) {
 	s.on(m, "GET /jobs/{id}", s.job)
 	s.on(m, "GET /jobs/{id}/more", s.jobMore)
 	s.on(m, "POST /jobs/{id}/cancel", s.jobCancel)
+	s.on(m, "GET /ui/live", s.changes)
 	s.on(m, "GET /settings", s.settings)
 	s.on(m, "POST /settings/{what}", s.changeSettings)
 	s.on(m, "GET /help", s.help)
@@ -152,6 +153,7 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) error {
 		s.page(w, http.StatusOK, "welcome", v)
 		return nil
 	}
+	now := s.live(r, "", true)
 	q := strings.TrimSpace(r.FormValue("q"))
 	flakes, err := run[app.FlakeList](s, r, "list_flakes", data{"query": q, "limit": 200})
 	if err != nil {
@@ -166,6 +168,7 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	v := s.view(w, r, "Your flakes", data{"Flakes": flakes.Flakes, "Total": flakes.Total, "Filter": q, "Jobs": jobs.Jobs, "Groups": wizards("", nil), "Index": index})
+	v.Live = now
 	s.page(w, http.StatusOK, "home", v)
 	return nil
 }
@@ -310,11 +313,14 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request) error {
 	if err := needUser(r); err != nil {
 		return err
 	}
+	now := s.live(r, r.FormValue("flake"), true)
 	l, err := run[app.JobList](s, r, "list_jobs", data{"limit": 100, "flake": r.FormValue("flake")})
 	if err != nil {
 		return err
 	}
-	s.page(w, http.StatusOK, "jobs", s.view(w, r, "Jobs", data{"Jobs": l.Jobs, "Flake": r.FormValue("flake")}))
+	v := s.view(w, r, "Jobs", data{"Jobs": l.Jobs, "Flake": r.FormValue("flake")})
+	v.Live = now
+	s.page(w, http.StatusOK, "jobs", v)
 	return nil
 }
 
@@ -346,6 +352,25 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) error {
 		}
 		out["Users"] = users.Users
 	}
+	who := app.ActorFrom(r.Context())
+	if who.Allowed(store.BuildScope) {
+		clouds, err := run[*app.CloudList](s, r, "list_clouds", data{})
+		if err != nil {
+			return err
+		}
+		servers, err := run[*app.ServerList](s, r, "list_servers", data{})
+		if err != nil {
+			return err
+		}
+		usage, err := run[*app.Usage](s, r, "get_usage", data{})
+		if err != nil {
+			return err
+		}
+		out["Clouds"], out["Servers"], out["Minutes"] = clouds.Clouds, servers.Servers, s.app.Limits.Minutes
+		if usage.Limited() || usage.On != "" {
+			out["Usage"] = usage
+		}
+	}
 	s.page(w, http.StatusOK, "settings", s.view(w, r, "Settings", out))
 	return nil
 }
@@ -372,6 +397,27 @@ func (s *Server) changeSettings(w http.ResponseWriter, r *http.Request) error {
 		var d app.Done
 		if d, err = run[app.Done](s, r, "disconnect_account", data{"service": r.FormValue("service")}); err == nil {
 			say(w, "success", "%s. Repositories there stay, but get no new releases.", d.Done)
+		}
+	case "cloud-connect":
+		to += "#servers"
+		var c *app.Cloud
+		if c, err = run[*app.Cloud](s, r, "connect_cloud", data{"provider": r.FormValue("provider"), "token": r.FormValue("token")}); err == nil {
+			say(w, "success", "Connected %s. Create a server there on the page *Deploy* of a flake.", c.Title)
+		}
+	case "cloud-disconnect":
+		to += "#servers"
+		var d app.Done
+		if d, err = run[app.Done](s, r, "disconnect_cloud", data{"provider": r.FormValue("provider")}); err == nil {
+			say(w, "success", "%s.", d.Done)
+		}
+	case "server-delete":
+		to += "#servers"
+		if r.FormValue("confirm") != name {
+			return &app.Problem{Code: app.Invalid, Message: "type " + name + " to confirm that the server and everything on it will be deleted"}
+		}
+		var d app.Done
+		if d, err = run[app.Done](s, r, "delete_server", data{"name": name}); err == nil {
+			say(w, "success", "%s.", d.Done)
 		}
 	case "git":
 		if _, err = run[*store.User](s, r, "update_account", data{"git_name": strings.TrimSpace(r.FormValue("git_name")), "git_email": strings.TrimSpace(r.FormValue("git_email"))}); err == nil {
@@ -409,7 +455,11 @@ func (s *Server) changeSettings(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	case "user-role":
-		if _, err = run[*store.User](s, r, "update_user", data{"name": name, "role": r.FormValue("role")}); err == nil {
+		in := data{"name": name, "role": r.FormValue("role")}
+		if r.PostForm.Has("minutes") {
+			in["minutes_per_day"] = number(r, "minutes") // 0 when it is empty
+		}
+		if _, err = run[*store.User](s, r, "update_user", in); err == nil {
 			say(w, "success", "%s is now %s.", name, r.FormValue("role"))
 		}
 	case "user-delete":
@@ -447,6 +497,9 @@ func (s *Server) help(w http.ResponseWriter, r *http.Request) error {
 		g.Ops = append(g.Ops, o)
 	}
 	v := s.view(w, r, "Help", data{"Groups": groups, "Base": s.base(r), "Guide": agent.Guide(), "Channels": known.Channels(), "Kinds": model.Kinds, "Local": !s.app.Accounts})
+	if s.app.Builds != nil {
+		v.Data.(data)["Apart"] = s.app.Builds.Title()
+	}
 	s.page(w, http.StatusOK, "help", v)
 	return nil
 }

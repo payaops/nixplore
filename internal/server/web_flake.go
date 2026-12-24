@@ -53,6 +53,7 @@ type flakePage struct {
 	Warnings int
 	LoggedIn bool
 	Local    bool
+	Live     *live
 }
 
 // Of returns the findings about a unit.
@@ -75,12 +76,13 @@ func (f *flakePage) Describe(unit string) string {
 }
 
 func (s *Server) flake(r *http.Request, tab string) (*flakePage, error) {
+	now := s.live(r, ref(r), tab == "checks") // first, so that no change is missed
 	v, err := run[*app.FlakeView](s, r, "get_flake", app.FlakeRef{Flake: ref(r)})
 	if err != nil {
 		return nil, err
 	}
 	who := app.ActorFrom(r.Context())
-	p := &flakePage{FlakeView: v, Base: "/" + ref(r), Tab: tab, LoggedIn: who.User != nil, Local: who.Local}
+	p := &flakePage{FlakeView: v, Base: "/" + ref(r), Tab: tab, LoggedIn: who.User != nil, Local: who.Local, Live: now}
 	if v.Editable {
 		res, err := run[*app.VetResult](s, r, "vet_flake", app.FlakeRef{Flake: ref(r)})
 		if err != nil {
@@ -105,7 +107,7 @@ func (s *Server) flakeView(w http.ResponseWriter, r *http.Request, page, title s
 	}
 	d["F"] = f
 	v := s.view(w, r, title, d)
-	v.Wide = page == "unit"
+	v.Wide, v.Live = page == "unit", f.Live
 	s.page(w, http.StatusOK, page, v)
 }
 

@@ -1,15 +1,31 @@
 {{/* deploy-way: one way to use a unit. Way, D (data of the page), F (flake), Can (build) */}}
 {{define "deploy-way"}}{{$w := .Way}}{{$at := .D.At}}<details class="box way" id="way-{{$w.ID}}" name="way"{{if eq .D.Open $w.ID}} open{{end}}>
-  <summary class="box-head"><span class="grow"><b>{{$w.Title}}</b>{{if $w.Erases}} <span class="label red">deletes data</span>{{end}}{{if $w.Method}} <span class="label green">nixplore does it</span>{{end}}<br><span class="muted">{{$w.When}}</span></span>{{icon "chevron-right" "chev"}}</summary>
+  <summary class="box-head"><span class="grow"><b>{{$w.Title}}</b>{{if $w.Erases}} <span class="label red">deletes data</span>{{end}}{{if or $w.Method (eq $w.ID "cloud")}} <span class="label green">nixplore does it</span>{{end}}<br><span class="muted">{{$w.When}}</span></span>{{icon "chevron-right" "chev"}}</summary>
   <div class="box-body stack">
     {{with $w.Blocked}}<div class="flash warn">{{icon "alert"}}<div class="grow"><p>{{.}}</p></div></div>{{end}}
     {{if and $w.Method (not $w.Blocked)}}{{template "deploy-form" .}}{{end}}
-    {{if $w.Steps}}<ol class="plan">{{range $w.Steps}}<li><p>{{.Text}}</p>
+    {{if and (eq $w.ID "cloud") .F.Editable (not $w.Blocked)}}{{template "deploy-cloud" .}}{{end}}
+    {{if $w.Steps}}{{if eq $w.ID "cloud"}}<p class="muted">Or on the command line:</p>{{end}}<ol class="plan">{{range $w.Steps}}<li><p>{{.Text}}</p>
       {{if .Command}}{{if hasPrefix "nixplore link create" .Command}}<a class="btn" href="#link">{{icon "link"}} Make an install link</a>{{else}}{{template "cmd" .Command}}{{end}}{{end}}</li>{{end}}</ol>{{end}}
     {{if and (eq $w.ID "image") .F.Editable}}<form class="row wrap" method="post" action="{{.F.Base}}/do/image"><input type="hidden" name="unit" value="{{.D.P.Unit}}"><input type="hidden" name="release" value="{{.D.Release}}">
       <select name="format" aria-label="Format">{{range .D.Images}}<option value="{{.ID}}">{{.Title}}</option>{{end}}</select><button class="btn primary"{{if not .Can}} disabled{{end}}>{{icon "archive"}} Build it here</button></form>{{end}}
     {{if and $w.Changes (not $w.Blocked) .F.Editable}}<form method="post" action="{{.F.Base}}/apply"><input type="hidden" name="changes" value="{{json $w.Changes}}"><input type="hidden" name="back" value="{{$at}}?way={{$w.ID}}"><button class="btn primary">{{icon "check"}} Set it up</button></form>{{end}}
   </div></details>{{end}}
+
+{{/* deploy-cloud: choose a provider, then a size with its price */}}
+{{define "deploy-cloud"}}{{if .D.Clouds}}<form method="post" action="{{.D.At}}/server" id="form-cloud" autocomplete="off">
+  <p class="muted mb">The current state of the flake is installed, with the settings that the provider needs.</p>
+  <div class="row wrap mb"><label for="provider">Provider</label><select id="provider" name="provider">{{range .D.Clouds}}<option value="{{.Provider}}">{{.Title}}</option>{{end}}</select>
+    <button type="button" class="btn" hx-post="{{.D.At}}/sizes" hx-target="#sizes" hx-include="closest form" hx-swap="innerHTML"{{if not .Can}} disabled{{end}}>{{icon "search"}} Show sizes and prices</button></div>
+  <div id="sizes"></div></form>
+{{else}}<div class="flash">{{icon "info"}}<p class="grow">Connect your account at Hetzner Cloud or DigitalOcean in <a href="/settings#servers">the settings</a> first.</p></div>{{end}}{{end}}
+
+{{/* deploy-sizes: Provider, Sizes */}}
+{{define "deploy-sizes"}}{{if .Sizes}}<div class="box-inset stack-sm"><input type="hidden" name="sizes_of" value="{{.Provider}}">
+  <div class="field"><label for="server-size" class="required">Size and location</label><select class="block" id="server-size" name="size" required><option value="">Choose a size</option>{{range .Sizes}}{{$s := .}}<optgroup label="{{.ID}}: {{.Cores}} {{if .Dedicated}}dedicated {{end}}cores, {{gib .MemoryMiB}} memory, {{.DiskGB}} GB disk">{{range .Offers}}<option value="{{$s.ID}} {{.Location}}">{{$s.ID}} in {{or .City .Location}}: {{.Price}}</option>{{end}}</optgroup>{{end}}</select></div>
+  <label class="check"><input type="checkbox" name="pay" value="1" required><span>Rent this server. The provider charges my account until I delete it.</span></label>
+  <button class="btn primary">{{icon "rocket"}} Create the server</button></div>
+{{else}}<div class="flash warn">{{icon "alert"}}<p class="grow">The provider has no server that fits right now.</p></div>{{end}}{{end}}
 
 {{define "deploy-form"}}{{$w := .Way}}{{$at := .D.At}}{{$m := print $w.Method}}<form class="deploy-form" method="post" action="{{$at}}" id="form-{{$w.ID}}" autocomplete="off">
   <input type="hidden" name="method" value="{{$m}}"><input type="hidden" name="release" value="{{.D.Release}}">
@@ -29,7 +45,7 @@
     <label class="choice"><input type="radio" name="action" value="dry-run"><span><b>Only show the changes</b><small>Builds it, but changes nothing</small></span></label></div></fieldset>
   {{else if and (ne $m "erase") (ne $m "vm") (ne (print .D.Kind) "package")}}<label class="check mb"><input type="checkbox" name="action" value="dry-run"><span>Only show what would change</span></label>{{end}}
   {{if eq $m "ssh"}}<details class="more mb"><summary>More settings</summary><div class="mt-sm">
-    <div class="field"><label for="build-on">Where to build</label><select id="build-on" name="build_on"><option value="auto">Wherever it is possible</option><option value="here">{{if .F.Local}}On this computer{{else}}On the server of nixplore{{end}}</option><option value="there">On the machine itself</option></select></div>
+    <div class="field"><label for="build-on">Where to build</label><select id="build-on" name="build_on"><option value="auto">Wherever it is possible</option>{{if not .D.Apart}}<option value="here">{{if .F.Local}}On this computer{{else}}On the server of nixplore{{end}}</option>{{end}}<option value="there">On the machine itself</option></select></div>
     {{if eq (print .D.Kind) "nixos"}}<label class="check mb-sm"><input type="checkbox" name="no_rollback" value="1"><span>Keep the new configuration even when the machine cannot be reached any more</span></label>
     <label class="check"><input type="checkbox" name="force" value="1"><span>Switch although the disks of the machine do not fit the configuration</span></label>{{end}}</div></details>{{end}}
   {{if eq $m "erase"}}<div id="machine"></div><button type="button" class="btn primary" hx-post="{{$at}}/look" hx-target="#machine" hx-include="closest form" hx-swap="innerHTML"{{if not .Can}} disabled{{end}}>{{icon "search"}} Look at the machine</button> <span class="muted small">Nothing is changed before you confirm.</span>

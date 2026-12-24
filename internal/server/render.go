@@ -120,6 +120,7 @@ type view struct {
 	Query    string // of the search field
 	Flash    []flash
 	Path     string
+	Live     *live // notices changes made elsewhere
 	Data     any
 
 	who app.Actor

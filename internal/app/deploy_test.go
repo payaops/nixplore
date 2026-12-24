@@ -55,7 +55,7 @@ func TestPlan(t *testing.T) {
 		return Way{}
 	}
 	box := plan("nixos/box")
-	if s := ids(box); !strings.Contains(s, "vm ssh live-system erase image") || !strings.Contains(strings.Join(box.Notes, " "), "no release yet") || !strings.Contains(strings.Join(box.Notes, " "), "hardware is not known") {
+	if s := ids(box); !strings.Contains(s, "vm ssh live-system erase cloud image") || !strings.Contains(strings.Join(box.Notes, " "), "no release yet") || !strings.Contains(strings.Join(box.Notes, " "), "hardware is not known") {
 		t.Errorf("%s %q", s, box.Notes)
 	}
 	if find(box, "erase").Blocked == "" {

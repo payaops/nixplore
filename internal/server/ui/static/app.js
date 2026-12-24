@@ -232,12 +232,134 @@
   });
 
   const reveal = (box) => box.scrollIntoView({ block: "center", behavior: "smooth" });
-  document.addEventListener("htmx:sendError", (event) => {
-    const box = messages(event.detail.requestConfig.elt);
+  const offline = (element) => {
+    if (document.querySelector("[data-offline]")) return;
+    const box = messages(element);
     box.replaceChildren(document.getElementById("offline").content.cloneNode(true));
     reveal(box);
-  });
+  };
+  const online = () => document.querySelector("[data-offline]")?.remove();
+  document.addEventListener("htmx:sendError", (event) => offline(event.detail.requestConfig.elt));
   document.addEventListener("htmx:afterOnLoad", (event) => {
     if (event.detail.xhr.getResponseHeader("X-Problem")) reveal(event.detail.target);
+  });
+
+  // Requests that wait for news. A browser has only a few connections to a
+  // server, so none is kept once nobody looks at the page.
+  const later = (ms) => new Promise((done) => setTimeout(done, ms));
+  const waiting = (xhr) => xhr && xhr.readyState !== 0 && xhr.readyState !== 4;
+
+  // The page of a job: htmx sends the requests, one after the other.
+  let news = null;
+  const resume = () => {
+    if (!document.hidden && !waiting(news) && document.getElementById("poll")) htmx.trigger("#poll", "again");
+  };
+  on("htmx:beforeSend", "#poll", (poll, event) => (news = event.detail.xhr));
+  on("htmx:beforeCleanupElement", "#poll", () => waiting(news) && news.abort());
+  on("htmx:sendError", "#poll", () => setTimeout(resume, 3000));
+  on("htmx:beforeSwap", "#poll", (poll, event) => {
+    // A web server in front of this one says that it cannot reach it.
+    if (event.detail.xhr.status < 500 || event.detail.xhr.getResponseHeader("X-Problem")) return online();
+    event.detail.shouldSwap = false;
+    offline(poll);
+    setTimeout(resume, 3000);
+  });
+
+  // Other pages: #live knows what the page shows, and its address answers when
+  // that has changed in another window, on the command line or by an agent.
+  const live = () => document.getElementById("live");
+  let asked = null;
+  const own = new Set(); // requests that this page sent on its own behalf
+  document.addEventListener("htmx:beforeSend", (event) => own.add(event.detail.xhr));
+  const loading = () => {
+    for (const xhr of own) if (!waiting(xhr)) own.delete(xhr);
+    return own.size > 0;
+  };
+  // The server has to know whether the page saw the last change.
+  document.addEventListener("htmx:configRequest", (event) => {
+    if (event.detail.verb !== "get" && live()) event.detail.headers["X-Seen"] = live().dataset.seen ?? "";
+  });
+
+  const edited = (field) => {
+    if (/^(hidden|search|submit|button)$/.test(field.type) || field.closest("#side")) return false;
+    if (/^(checkbox|radio)$/.test(field.type)) return field.checked !== field.defaultChecked;
+    if (field.tagName !== "SELECT") return field.value !== field.defaultValue;
+    return field.selectedIndex !== Math.max(0, [...field.options].findIndex((option) => option.defaultSelected));
+  };
+  // Nobody loses a place or something typed when the page is drawn again.
+  const idle = () =>
+    !loading() && !document.querySelector("dialog[open], details.dropdown[open], #main :focus-visible") && getSelection().isCollapsed &&
+    ![...document.querySelectorAll("#main input, #main textarea, #main select")].some(edited);
+
+  const redraw = async () => {
+    const file = document.querySelector("#side input[name=file]:checked")?.value;
+    await htmx.ajax("GET", location.pathname + location.search, { target: "#main", select: "#main", swap: "outerHTML show:none" });
+    const tab = [...document.querySelectorAll("#side input[name=file]")].find((input) => input.value === file);
+    if (tab && !tab.checked) tab.click();
+  };
+  const notify = (notice, done) => {
+    const old = document.querySelector("#flash [data-notice]");
+    old?.remove();
+    if (!notice) return;
+    const box = notice.content.firstElementChild.cloneNode(true);
+    box.dataset.notice = "";
+    if (done) box.querySelector("[data-redraw]")?.remove();
+    // The page does not show the changes of the last message either.
+    else if (old?.querySelector("[data-redraw]")) box.querySelector("ul")?.prepend(...[...old.querySelectorAll("li")].slice(-5));
+    document.getElementById("flash").append(box);
+  };
+  on("click", "[data-redraw]", async (button) => {
+    button.closest(".flash").remove();
+    await redraw();
+  });
+
+  const apply = async (box) => {
+    const notice = box.querySelector("template");
+    if (box.dataset.changed === "notice") return notify(notice);
+    if (notice && !idle()) return notify(notice);
+    while (!idle()) {
+      await later(1000);
+      if (live() !== box) return;
+    }
+    await redraw();
+    notify(notice, true);
+  };
+  const follow = async () => {
+    const box = live();
+    if (asked || document.hidden || !box?.dataset.url) return;
+    asked = { box, stop: new AbortController() };
+    const { signal } = asked.stop;
+    let next = null;
+    let gone = false;
+    try {
+      const answer = await fetch(box.dataset.url, { signal });
+      gone = answer.redirected; // to the login
+      if (answer.ok && !gone) next = new DOMParser().parseFromString(await answer.text(), "text/html").getElementById("live");
+    } catch {}
+    if (!next && !gone && !signal.aborted) await later(5000);
+    // The change may be the one that this page is making.
+    while (loading()) await later(100);
+    asked = null;
+    if (gone) return;
+    if (next && live() === box) {
+      box.replaceWith(next);
+      if (next.dataset.changed) await apply(next);
+    }
+    follow();
+  };
+  const moved = () => {
+    if (asked && asked.box !== live()) asked.stop.abort();
+    follow();
+  };
+  document.addEventListener("htmx:afterSettle", moved);
+  document.addEventListener("DOMContentLoaded", follow);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (waiting(news)) news.abort();
+      asked?.stop.abort();
+    } else {
+      resume();
+      follow();
+    }
   });
 })();
