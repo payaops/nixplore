@@ -306,6 +306,20 @@ dialog::backdrop { background: #010409b3; }
 dialog .box-head { background: none; }
 .dialog-problem:not(:empty) { padding: 16px 16px 0; }
 
+/* The code editor: the text field is transparent and lies on its coloured copy. */
+.editor { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-inset); overflow: hidden; font: 12px/18px var(--mono); tab-size: 2; }
+.editor:focus-within { border-color: var(--accent-strong); outline: 1px solid var(--accent-strong); outline-offset: -1px; }
+.editor-numbers { grid-area: 1 / 1; position: relative; overflow: hidden; color: #6e7681; user-select: none; }
+.editor-numbers > div { position: absolute; top: 8px; right: 12px; text-align: right; white-space: pre; }
+.editor-view { grid-area: 1 / 2; position: absolute; inset: 0; overflow: hidden; padding: 8px 12px 8px 0; font: inherit; tab-size: inherit; pointer-events: none; }
+.editor-view > div { white-space: pre; width: max-content; }
+.editor > textarea.code { grid-area: 1 / 2; position: relative; display: block; margin: 0; padding: 8px 12px 8px 0; border: 0; border-radius: 0; outline: 0; background: none; color: transparent; caret-color: var(--fg); font: inherit; tab-size: inherit; white-space: pre; overflow: auto; }
+.editor > textarea.code::selection { color: transparent; background: #1f6feb80; }
+.editor:has(> .bad) { border-color: var(--danger); }
+.code-box > .editor { border-width: 1px 0; border-radius: 0; }
+textarea.tall { min-height: min(60vh, 640px); }
+@media (forced-colors: active) { .editor-view { display: none; } .editor > textarea.code { color: CanvasText; } }
+
 /* Code */
 .code-box { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 .code-box > .box-head { border-radius: 0; padding: 8px 8px 8px 16px; }

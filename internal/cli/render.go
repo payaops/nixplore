@@ -354,13 +354,31 @@ func (c *cli) print(v any) error {
 			c.mirror(&v.Mirrors[i])
 		}
 		if len(v.Mirrors) == 0 {
-			c.printf("There are no mirrors. Add one with: nixplore mirror add FLAKE URL\n")
+			c.printf("There are no mirrors. Add one with: nixplore mirror create FLAKE github, or for any address: nixplore mirror add FLAKE URL\n")
 		}
 	case *store.Mirror:
 		c.mirror(v)
 		if v.PublicKey != "" && v.Pushed.IsZero() {
 			c.printf("\nAdd the key to the repository with write access. Then push with: nixplore mirror push FLAKE %d\n", v.ID)
+		} else if v.Service != "" && v.Pushed.IsZero() {
+			c.printf("\nPush the releases that exist already with: nixplore mirror push FLAKE %d\n", v.ID)
 		}
+	case *app.ConnectionList:
+		var rows [][]string
+		for _, x := range v.Connections {
+			state := "not connected"
+			switch {
+			case x.Push:
+				state = "nixplore may create mirrors"
+			case x.Login != "":
+				state = "only for logging in"
+			}
+			rows = append(rows, []string{string(x.Service), x.Login, state})
+		}
+		c.table(rows, s.bold, nil, s.dim)
+		c.printf("\nConnect one with: nixplore account connect SERVICE --token @FILE\n")
+	case *app.Connection:
+		c.printf("%s Connected %s at %s. Create a mirror with: nixplore mirror create FLAKE %s\n", s.green("✓"), s.bold(v.Login), v.Title, v.Service)
 	case *app.Me:
 		git := v.GitName
 		if v.GitEmail != "" {
@@ -370,7 +388,7 @@ func (c *cli) print(v any) error {
 		if n == "" {
 			n = "not installed"
 		}
-		c.pairs("account", v.Name, "role", string(v.Role), "scope", string(v.Scope), "commits as", git, "Nix", n, "nixplore", v.Version)
+		c.pairs("account", v.Name, "email", v.Email, "role", string(v.Role), "scope", string(v.Scope), "commits as", git, "Nix", n, "nixplore", v.Version)
 	case *app.TokenList:
 		var rows [][]string
 		for _, t := range v.Tokens {

@@ -13,7 +13,7 @@
 <h1 id="start">Getting started</h1>
 <ol>
 <li><b>Make something.</b> <a href="/new">Pick a wizard</a>, for example for a desktop, a server with a web application or a development shell. It creates a <em>flake</em> with a <em>unit</em> in it.</li>
-<li><b>Change it.</b> On the page of the unit you add packages, options and files. The code on the right changes with every step.</li>
+<li><b>Change it.</b> On the page of the unit you add packages, options and files. The code on the right changes with every step. For what options cannot express, add your own Nix modules: <em>New file</em> on the page <em>Code</em> of the flake opens an editor.</li>
 <li><b>Check it.</b> nixplore finds mistakes as you go. Validate, build and verify look deeper, up to starting the system in a virtual machine.</li>
 <li><b>Release it.</b> A release is the Nix code together with a lock file that pins every input. It never changes, so you can always go back to it.</li>
 <li><b>Use it.</b> Try it in a virtual machine, install it over SSH, with one command on the machine or from a USB stick, or download it.</li>
@@ -40,7 +40,7 @@
 {{template "cmd" (print "curl -fsSL " .Data.Base "/install/nixos/NAME | sh")}}
 <p>The script installs Nix if it is missing, shows what it is going to do and asks before it changes anything. For private flakes, create an install link, it works for one machine and expires. When a machine cannot be reached after a deployment over SSH, it goes back to its old configuration by itself.</p>
 <h1 id="share">Sharing</h1>
-<p>A flake is private until you publish it or share its secret link. Others then read it here, copy it, clone it with git and use its address as an input. They see the latest release, never unfinished changes. A mirror on GitHub, GitLab, Codeberg or any other git server can follow your releases.</p>
+<p>A flake is private until you publish it or share its secret link. Others then read it here, copy it, clone it with git and use its address as an input. They see the latest release, never unfinished changes. A mirror on GitHub, GitLab, Codeberg or any other git server can follow your releases. {{if .Me}}<a href="/settings#connections">Connect your account</a>{{else}}Connect your account{{end}} there, and nixplore creates the repository for you.</p>
 <h1 id="agents">Agents and command line</h1>
 <p>Everything on these pages is also a command and a tool for agents. <code>nixplore guide</code> prints the text below, which explains nixplore to an agent.</p>
 {{if .Data.Local}}{{template "cmd" "claude mcp add nixplore -- nixplore mcp"}}

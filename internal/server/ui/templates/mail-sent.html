@@ -1,0 +1,8 @@
+{{define "main"}}<div class="stack">
+  <h1 class="center">Look at your messages</h1>
+  <div class="box box-body">
+    <p>{{if .Data.SignUp}}A link is on its way to <b class="break">{{.Data.Email}}</b>.{{else}}If an account uses <b class="break">{{.Data.Email}}</b>, a link is on its way.{{end}} Open it to log in. It works for 15 minutes.</p>
+    <p class="muted small mt-sm">Nothing there? Look into the spam folder, and check the address.</p>
+  </div>
+  <p class="center"><a href="/login">Back to the login</a></p>
+</div>{{end}}

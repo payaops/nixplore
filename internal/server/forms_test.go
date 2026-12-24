@@ -229,7 +229,15 @@ func TestAccounts(t *testing.T) {
 	ben.post("/settings/user", "name", "eve", "role", "admin").is(403)
 	ben.post("/settings/password", "old_password", "wrong", "password", "a third long password", "again", "a third long password").is(400)
 	ben.post("/settings/password", "old_password", "another long password", "password", "a third long password", "again", "a different password").is(400)
+	second := s.browser()
+	second.post("/login", "name", "ben", "password", "another long password").is(200)
 	ben.post("/settings/password", "old_password", "another long password", "password", "a third long password", "again", "a third long password").is(200)
+	if p := ben.get("/settings"); p.Path != "/settings" {
+		t.Errorf("the browser that changed the password is logged out: %s", p.Path)
+	}
+	if p := second.get("/settings"); !strings.HasPrefix(p.Path, "/login") {
+		t.Errorf("another browser stays logged in after the password changed: %s", p.Path)
+	}
 	b.get("/ben/mine").is(404) // private, also for administrators
 	b.post("/settings/user-role", "name", "ben", "role", "builder").is(200)
 	b.post("/settings/user-delete", "name", "ben", "confirm", "be").is(400)
@@ -342,6 +350,37 @@ func TestWizardForms(t *testing.T) {
 	}
 }
 
+// testEditor writes, changes and deletes a file on the Code page.
+func testEditor(b *browser, all string) {
+	was := func(p *page) string {
+		b.t.Helper()
+		m := regexp.MustCompile(`name="was" value="([^"]+)"`).FindStringSubmatch(p.Body)
+		if m == nil {
+			b.t.Fatal("no editor on ", p.Path)
+		}
+		return m[1]
+	}
+	b.get(all+"/code").has("New file", "nixplore writes this file").hasNot("?edit=1")
+	b.get(all + "/code/hosts/box/default.nix?edit=1").is(200).has("page of nixos/box").hasNot(`name="was"`)
+	b.get(all + "/code?release=draft").is(200)
+	fresh := was(b.get(all + "/code?new=1").is(200).has(`value="nixos/box"`))
+	module := []string{"path", "./modules/my.nix", "content", "{ }:\r\n{ }", "was", fresh, "import", "nixos/box"}
+	b.post(all+"/do/file", module...).is(200).has("modules/my.nix", "?edit=1")
+	b.get(all + "/code/hosts/box/default.nix").has("modules/my.nix")
+	b.post(all+"/do/file", module...).is(409).has("already")
+	b.post(all+"/do/file", "path", "a.txt", "content", "", "was", fresh, "import", "nixos/box").is(400).has("end with .nix")
+
+	// Two people open the same file. Other changes do not get in their way.
+	first := was(b.get(all + "/code/modules/my.nix?edit=1").is(200))
+	b.post(all+"/do/file", "path", "other.txt", "content", "x", "was", fresh).is(200)
+	b.post(all+"/do/file", "path", "modules/my.nix", "content", "{ a = 1;", "was", first).is(200).has("not valid Nix", `name="was"`)
+	b.post(all+"/do/file", "path", "modules/my.nix", "content", "{ }", "was", first).is(409).has("omebody else changed")
+	b.post(all+"/do/file-remove", "path", "modules/my.nix").is(200).has("no such file")
+	b.post(all+"/do/file", "path", "modules/my.nix", "content", "{ }", "was", first).is(409).has("omebody removed")
+	b.post(all+"/do/file-remove", "path", "other.txt", "back", all+"/settings#files").is(200).has("Everything as JSON")
+	b.part("POST", all+"/nixos/box", "do", "import-remove", "name", "./modules/my.nix").is(200)
+}
+
 func TestFlakeForms(t *testing.T) {
 	s := start(t, false)
 	s.call("create_flake", everything)
@@ -361,6 +400,7 @@ func TestFlakeForms(t *testing.T) {
 	b.post(all+"/do/file", "path", "modules/mine.nix", "content", "{ }").is(200).has("modules/mine.nix")
 	b.post(all+"/do/file", "path", "../../evil", "content", "").is(400)
 	b.post(all+"/do/file-remove", "path", "modules/mine.nix").is(200)
+	testEditor(b, all)
 	b.post(all+"/do/general", "name", "all", "channel", "nixos-unstable", "description", "Now unstable", "allow_unfree", "1", "system", "x86_64-linux", "tag", "desktop").is(200).has("Now unstable")
 	f := s.call("get_flake", `{"flake":"all"}`).(*app.FlakeView)
 	if d := f.Doc; d.Unit(model.Package, "hey") != nil || d.Unit(model.Module, "more") == nil || len(d.Files) != 0 || d.Channel != "nixos-unstable" || !d.AllowUnfree || !slices.Equal(d.Systems, []string{"x86_64-linux"}) || !slices.Equal(d.Tags, []string{"desktop"}) {

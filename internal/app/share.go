@@ -16,7 +16,7 @@ func init() {
 	register(Op{Name: "list_mirrors", Title: "List mirrors", Group: "Sharing", Use: "mirror list FLAKE", Idempotent: true,
 		Description: "Lists the repositories that releases of a flake are pushed to."}, (*App).ListMirrors)
 	register(Op{Name: "add_mirror", Title: "Add a mirror", Group: "Sharing", Use: "mirror add FLAKE URL", Scope: store.WriteScope,
-		Description: "Adds a repository on GitHub, GitLab, Codeberg or any git server that releases are pushed to. An https address needs an access token. " +
+		Description: "Adds a repository on GitHub, GitLab, Codeberg or any git server that releases are pushed to. An https address needs an access token, unless your account at GitHub, GitLab or Codeberg is connected. " +
 			"For an ssh address nixplore creates a key; add the returned public key to the repository with write access."}, (*App).AddMirror)
 	register(Op{Name: "remove_mirror", Title: "Remove a mirror", Group: "Sharing", Use: "mirror remove FLAKE ID", Scope: store.WriteScope, Destructive: true,
 		Description: "Forgets a mirror. The repository itself is not changed."}, (*App).RemoveMirror)
@@ -69,7 +69,19 @@ func (a *App) AddMirror(ctx context.Context, in MirrorRequest) (*store.Mirror, e
 		}
 	}
 	m := store.Mirror{URL: address, Username: strings.TrimSpace(in.Username), Secret: strings.TrimSpace(in.Token), Auto: !in.Manual}
-	switch ssh := strings.HasPrefix(address, "ssh://"); {
+	ssh := strings.HasPrefix(address, "ssh://")
+	if !ssh && m.Secret == "" && !in.OwnLogin {
+		s, err := a.connected(ctx, f.OwnerID, address)
+		if err != nil {
+			return nil, err
+		}
+		if s != nil {
+			m.Service, m.Username = string(s.ID), ""
+			m.URL = strings.TrimSuffix(strings.TrimRight(address, "/"), ".git") + ".git" // git does not follow redirects with a token
+		}
+	}
+	switch {
+	case m.Service != "":
 	case ssh && in.Token != "":
 		return nil, problem(Invalid, "a token works with an https address only")
 	case ssh && !in.OwnLogin:
@@ -81,7 +93,7 @@ func (a *App) AddMirror(ctx context.Context, in MirrorRequest) (*store.Mirror, e
 	}
 	m, err = a.Store.AddMirror(ctx, f.ID, m)
 	if errors.Is(err, store.ErrExists) {
-		return nil, problem(Conflict, "%s is a mirror of this flake already", address)
+		return nil, problem(Conflict, "%s is a mirror of this flake already", m.URL)
 	}
 	return &m, err
 }
@@ -142,8 +154,7 @@ func (a *App) PushMirror(ctx context.Context, in PushRequest) (*JobView, error) 
 }
 
 func (a *App) push(ctx context.Context, f *store.Flake, m store.Mirror, number int, force bool) error {
-	local := ActorFrom(ctx).Local
-	if !local {
+	if !ActorFrom(ctx).Local && m.Service == "" {
 		if err := repo.CheckPublic(ctx, m.URL); err != nil {
 			return err
 		}
@@ -152,7 +163,14 @@ func (a *App) push(ctx context.Context, f *store.Flake, m store.Mirror, number i
 	if err != nil {
 		return err
 	}
-	err = g.Push(ctx, repo.Remote{URL: m.URL, Username: m.Username, Secret: m.Secret, Own: local && m.Secret == "", KnownHosts: filepath.Join(a.Dir, "known_hosts")}, force)
+	to, err := a.remote(ctx, f, m)
+	if err == nil {
+		to.KnownHosts = filepath.Join(a.Dir, "known_hosts")
+		err = g.Push(ctx, to, force)
+	}
+	if errors.Is(err, repo.ErrLogin) && m.Service != "" {
+		err = fmt.Errorf("%w. Connect your account again in the settings", err)
+	}
 	failure := ""
 	if err != nil {
 		failure = err.Error()

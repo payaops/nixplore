@@ -14,7 +14,7 @@ import (
 func setup(t *testing.T) (*Manager, *store.Store, Spec) {
 	t.Helper()
 	dir := t.TempDir()
-	s, err := store.Open(filepath.Join(dir, "x.db"))
+	s, err := store.Open(filepath.Join(dir, "x.db"), "")
 	if err != nil {
 		t.Fatal(err)
 	}

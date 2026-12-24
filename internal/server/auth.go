@@ -38,24 +38,10 @@ func Key(a *app.App) (string, error) {
 			return "", err
 		}
 		// Several programs may get here at the same time. The first one wins.
-		if err := create(path, secret.Token("")+"\n"); err != nil && !errors.Is(err, fs.ErrExist) {
+		if err := secret.WriteNew(path, secret.Token("")+"\n"); err != nil && !errors.Is(err, fs.ErrExist) {
 			return "", err
 		}
 	}
-}
-
-// create writes a new private file. Others see all of it or nothing.
-func create(path, text string) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".new-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, err = f.WriteString(text)
-	if err = errors.Join(err, f.Close()); err != nil {
-		return err
-	}
-	return os.Link(f.Name(), path)
 }
 
 // LoginURL is the address that logs the person at this computer in.

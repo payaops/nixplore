@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"nixplore/internal/app"
 	"nixplore/internal/catalog"
 	"nixplore/internal/gen"
+	"nixplore/internal/hosting"
 	"nixplore/internal/known"
 	"nixplore/internal/model"
 	"nixplore/internal/store"
@@ -188,9 +190,31 @@ func (s *Server) code(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	files, err := run[*app.FilesResult](s, r, "get_files", app.FilesRequest{Flake: ref(r), Release: r.FormValue("release")})
+	release := r.FormValue("release")
+	if release == "draft" {
+		release = ""
+	}
+	files, err := run[*app.FilesResult](s, r, "get_files", app.FilesRequest{Flake: ref(r), Release: release})
 	if err != nil {
 		return err
+	}
+	var releases []string
+	for i := f.Releases; i > 0; i-- {
+		releases = append(releases, fmt.Sprintf("v%d", i))
+	}
+	current := f.Editable && release == ""
+	d := data{"Files": files, "Entries": entries(files.Files), "Release": r.FormValue("release"), "Releases": releases, "Current": current}
+	if current && r.FormValue("new") != "" {
+		var targets []*model.Unit
+		for _, u := range f.Doc.Units {
+			if u.Kind.HasOptions() {
+				targets = append(targets, u)
+			}
+		}
+		d["Editing"], d["New"], d["Was"], d["Targets"] = true, true, newFile, targets
+		d["File"] = gen.File{Content: "{ config, lib, pkgs, ... }:\n\n{\n  \n}\n"}
+		s.flakeView(w, r, "code", "New file · "+f.Ref(), f, d)
+		return nil
 	}
 	want := r.PathValue("path")
 	if want == "" {
@@ -219,13 +243,88 @@ func (s *Server) code(w http.ResponseWriter, r *http.Request) error {
 	for i := range strings.Count(strings.TrimSuffix(file.Content, "\n"), "\n") + 1 {
 		fmt.Fprintln(&numbers, i+1)
 	}
-	var releases []string
-	for i := f.Releases; i > 0; i-- {
-		releases = append(releases, fmt.Sprintf("v%d", i))
+	d["File"], d["Numbers"] = file, numbers.String()
+	if current {
+		if own, ok := ownFile(f.Doc, want); ok {
+			d["Own"], d["Editing"], d["Was"] = true, r.FormValue("edit") != "", fingerprint(own)
+		} else {
+			d["Source"] = source(f, want)
+		}
 	}
-	s.flakeView(w, r, "code", path.Base(want)+" · "+f.Ref(), f, data{"Files": files, "Entries": entries(files.Files), "File": file, "Numbers": numbers.String(),
-		"Release": r.FormValue("release"), "Releases": releases})
+	s.flakeView(w, r, "code", path.Base(want)+" · "+f.Ref(), f, d)
 	return nil
+}
+
+// newFile is sent instead of a fingerprint for a file that must not exist yet.
+const newFile = "new"
+
+// fingerprint tells whether a file is still the one that somebody began to edit.
+func fingerprint(f model.File) string {
+	return fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%t\n%s", f.Executable, f.Content)))
+}
+
+// ownFile finds a file that the user wrote, in contrast to the generated ones.
+func ownFile(f *model.Flake, at string) (model.File, bool) {
+	i := slices.IndexFunc(f.Files, func(x model.File) bool { return x.Path == at })
+	if i < 0 {
+		return model.File{}, false
+	}
+	return f.Files[i], true
+}
+
+// source is the place where a generated file is changed.
+func source(f *flakePage, at string) struct{ At, Text string } {
+	for _, u := range f.Doc.Units {
+		if strings.HasPrefix(at, gen.Dir(u)+"/") {
+			return struct{ At, Text string }{f.Base + "/" + u.Ref(), "Change it on the page of " + u.Ref()}
+		}
+	}
+	switch at {
+	case "README.md":
+		return struct{ At, Text string }{f.Base, "Edit the README on the overview"}
+	case "flake.lock":
+		return struct{ At, Text string }{f.Base + "/checks", "Update the inputs on the page Checks"}
+	}
+	return struct{ At, Text string }{f.Base + "/settings", "Change it in the settings"}
+}
+
+// writeFile saves a file from the code editor. Changes that others made to the
+// rest of the flake in the meantime do not matter, changes to this file do.
+func (s *Server) writeFile(w http.ResponseWriter, r *http.Request) error {
+	at, err := model.CleanPath(r.FormValue("path"))
+	if err != nil {
+		return &app.Problem{Code: app.Invalid, Message: err.Error()}
+	}
+	f, err := run[*app.FlakeView](s, r, "get_flake", app.FlakeRef{Flake: ref(r)})
+	if err != nil {
+		return err
+	}
+	now, exists := ownFile(f.Doc, at)
+	switch was := r.FormValue("was"); {
+	case was == newFile && exists:
+		return &app.Problem{Code: app.Conflict, Message: "there is a file " + at + " already. Choose another path, or open that file to change it"}
+	case was != "" && was != newFile && !exists:
+		return &app.Problem{Code: app.Conflict, Message: "somebody removed " + at + " while you were editing it. Copy your text and add it as a new file"}
+	case was != "" && was != newFile && was != fingerprint(now):
+		return &app.Problem{Code: app.Conflict, Message: "somebody else changed " + at + " while you were editing it. Copy your text, open the file again and add your changes to the new version"}
+	}
+	changes := []model.Change{{Do: "write_file", Unit: "flake", Path: at, Content: strings.ReplaceAll(r.FormValue("content"), "\r\n", "\n"), Executable: r.FormValue("executable") != ""}}
+	if unit := r.FormValue("import"); unit != "" {
+		if !strings.HasSuffix(at, ".nix") {
+			return &app.Problem{Code: app.Invalid, Message: "only a Nix file can be used as a module, so the path has to end with .nix"}
+		}
+		changes = append(changes, model.Change{Do: "add_imports", Unit: unit, Names: []string{"./" + at}})
+	}
+	res, err := run[*app.EditResult](s, r, "edit_flake", app.EditRequest{Flake: ref(r), Changes: changes, Rev: f.Rev})
+	if err != nil {
+		return err
+	}
+	sayResult(w, res)
+	to := url.URL{Path: "/" + ref(r) + "/code/" + at}
+	if slices.ContainsFunc(res.New, func(x vet.Finding) bool { return x.Where == at }) {
+		to.RawQuery = "edit=1" // there is a mistake in it
+	}
+	return leave(w, r, to.String())
 }
 
 func (s *Server) checks(w http.ResponseWriter, r *http.Request) error {
@@ -335,6 +434,18 @@ func (s *Server) flakeSettings(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	connections, err := run[*app.ConnectionList](s, r, "list_connections", data{})
+	if err != nil {
+		return err
+	}
+	var connected, connectable []app.Connection
+	for _, c := range connections.Connections {
+		if c.Push {
+			connected = append(connected, c)
+		} else {
+			connectable = append(connectable, c)
+		}
+	}
 	var others []known.Flake // that are not an input yet
 	for _, k := range catalog.SearchFlakes("", "") {
 		if !slices.ContainsFunc(f.Doc.Inputs, func(in model.Input) bool { return in.Name == k.Name }) {
@@ -342,7 +453,7 @@ func (s *Server) flakeSettings(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	doc, _ := json.MarshalIndent(f.Doc, "", "  ")
-	s.flakeView(w, r, "flake-settings", "Settings · "+f.Ref(), f, data{"Mirrors": mirrors.Mirrors, "Channels": known.Channels(), "Systems": model.Systems,
+	s.flakeView(w, r, "flake-settings", "Settings · "+f.Ref(), f, data{"Mirrors": mirrors.Mirrors, "Connected": connected, "Connectable": connectable, "Channels": known.Channels(), "Systems": model.Systems,
 		"Categories": known.FlakeCategories, "Known": others, "JSON": string(doc), "File": r.FormValue("file")})
 	return nil
 }
@@ -446,6 +557,19 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request) error {
 			say(w, "success", "Added the mirror %s.", m.URL)
 		}
 		return leave(w, r, base+"/settings#mirrors")
+	case "mirror-create":
+		m, err := run[*store.Mirror](s, r, "create_mirror", app.NewMirror{Flake: name, Service: hosting.ID(r.FormValue("service")), Repository: strings.TrimSpace(r.FormValue("repository")),
+			Public: r.FormValue("public") != "", Manual: r.FormValue("auto") == ""})
+		if err != nil {
+			return err
+		}
+		say(w, "success", "Created the repository %s.", m.URL)
+		if f, err := run[*app.FlakeView](s, r, "get_flake", app.FlakeRef{Flake: name}); err != nil {
+			return err
+		} else if f.Releases == 0 {
+			return leave(w, r, base+"/settings#mirrors")
+		}
+		return job(run[*app.JobView](s, r, "push_mirror", app.PushRequest{Flake: name, ID: m.ID}))
 	case "mirror-push":
 		return job(run[*app.JobView](s, r, "push_mirror", app.PushRequest{Flake: name, ID: id, Force: r.FormValue("force") != ""}))
 	case "mirror-remove":
@@ -491,9 +615,9 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request) error {
 	case "input-remove":
 		return edit(base+"/settings#inputs", model.Change{Do: "remove_input", Name: r.FormValue("name")})
 	case "file":
-		return edit(base+"/settings#files", model.Change{Do: "write_file", Unit: "flake", Path: strings.TrimSpace(r.FormValue("path")), Content: strings.ReplaceAll(r.FormValue("content"), "\r\n", "\n"), Executable: r.FormValue("executable") != ""})
+		return s.writeFile(w, r)
 	case "file-remove":
-		return edit(base+"/settings#files", model.Change{Do: "delete_file", Unit: "flake", Path: r.FormValue("path")})
+		return edit(back(r, base+"/code"), model.Change{Do: "delete_file", Unit: "flake", Path: r.FormValue("path")})
 	case "unit":
 		u := model.NewUnit(model.Kind(r.FormValue("kind")), strings.TrimSpace(r.FormValue("name")), model.Kind(r.FormValue("target")))
 		return edit(base+"/"+u.Ref(), model.Change{Do: "add_unit", New: u})

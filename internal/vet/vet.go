@@ -133,6 +133,14 @@ func (c *checker) flake() {
 					model.Change{Do: "add_input", Name: in.Name, URL: k.URLFor(effectiveChannel(f)), Follows: k.Follows})}})
 		}
 	}
+	for _, x := range f.Files {
+		if !strings.HasSuffix(x.Path, ".nix") {
+			continue
+		}
+		if err := nixexpr.CheckFile(x.Content); err != nil {
+			c.add(Finding{Severity: Error, Code: "file-syntax", Where: x.Path, Message: fmt.Sprintf("%s is not valid Nix code: %v.", x.Path, err)})
+		}
+	}
 	if len(f.Units) == 0 {
 		c.add(Finding{Severity: Info, Code: "empty", Message: "This flake has no contents yet. Add a system, a shell or a package."})
 	}

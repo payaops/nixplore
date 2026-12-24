@@ -2,9 +2,13 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,7 +18,7 @@ import (
 func open(t *testing.T) (*Store, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "sub", "nixplore.db")
-	s, err := Open(path)
+	s, err := Open(path, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +178,7 @@ func TestFlakes(t *testing.T) {
 	}
 
 	// Everything of an account goes away with it, also in a second process.
-	s2, err := Open(path)
+	s2, err := Open(path, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,4 +192,129 @@ func TestFlakes(t *testing.T) {
 	if h := must[[]Revision](t)(s.History(ctx, f.ID, 0)); len(h) != 0 {
 		t.Errorf("history is left: %+v", h)
 	}
+}
+
+// older makes a file the way an earlier version left it.
+func older(t *testing.T, path string, version int, content string) {
+	t.Helper()
+	db := must[*sql.DB](t)(sql.Open("sqlite", path))
+	defer db.Close()
+	for _, q := range append(slices.Clone(migrations[:version]), fmt.Sprintf("PRAGMA user_version = %d", version), content) {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestUpgrade opens a file from before accounts could be connected.
+func TestUpgrade(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "nixplore.db")
+	older(t, path, 1, `INSERT INTO users(name, role, created) VALUES('kim', 'admin', 1), ('sam', 'member', 1);
+			INSERT INTO flakes(owner_id, name, doc, visibility, share_key, created, updated) VALUES(1, 'x', '{}', 'private', 'k', 1, 1);
+			INSERT INTO mirrors(flake_id, url, secret, created) VALUES(1, 'https://example.org/x', 'plain-text-token', 1)`)
+	s := must[*Store](t)(Open(path, ""))
+	defer s.Close()
+	if m := must[Mirror](t)(s.Mirror(ctx, 1, 1)); m.Secret != "plain-text-token" || m.Service != "" {
+		t.Errorf("%+v", m)
+	}
+	kim, sam := must[*User](t)(s.User(ctx, "kim")), must[*User](t)(s.User(ctx, "sam"))
+	if kim.Email != "" || sam.Email != "" {
+		t.Errorf("%+v %+v", kim, sam)
+	}
+	kim.Email, sam.Email = "kim@example.org", "KIM@example.org"
+	if err := s.UpdateUser(ctx, kim); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateUser(ctx, sam); !errors.Is(err, ErrExists) {
+		t.Errorf("two accounts have one address: %v", err)
+	}
+	// An account at a service logs in one person, but others may push to it.
+	c := Connection{Service: "github", Subject: "1", Login: "k", SignIn: true}
+	if err := s.Connect(ctx, kim.ID, c); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Connect(ctx, sam.ID, c); !errors.Is(err, ErrExists) {
+		t.Errorf("one login for two accounts: %v", err)
+	}
+	c.SignIn, c.Token = false, "t"
+	if err := s.Connect(ctx, sam.ID, c); err != nil {
+		t.Error(err)
+	}
+	if u := must[*User](t)(s.ConnectedUser(ctx, "github", "1")); u.ID != kim.ID {
+		t.Errorf("logs in %s", u.Name)
+	}
+	if err := s.CreateMailLink(ctx, "old", MailLink{Email: "a@b.c"}, -time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.MailLink(ctx, "old"); !errors.Is(err, ErrNotFound) || !errors.Is(s.UseMailLink(ctx, "old"), ErrNotFound) {
+		t.Errorf("an old link works: %v", err)
+	}
+}
+
+func TestSecrets(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "nixplore.db")
+	older(t, path, 2, `INSERT INTO users(name, role, created) VALUES('kim', 'admin', 1);
+		INSERT INTO flakes(owner_id, name, doc, visibility, share_key, created, updated) VALUES(1, 'x', '{}', 'private', 'k', 1, 1);
+		INSERT INTO mirrors(flake_id, url, secret, created) VALUES(1, 'https://example.org/x', 'plain-mirror', 1), (1, 'https://example.org/y', '', 1);
+		INSERT INTO connections VALUES(1, 'gitlab', '7', 'kim', 'plain-token', 'plain-refresh', 5, 0, 1)`)
+	s := must[*Store](t)(Open(path, ""))
+	key := filepath.Join(filepath.Dir(path), "secret.key")
+	if st := must[os.FileInfo](t)(os.Stat(key)); st.Mode().Perm() != 0o600 {
+		t.Errorf("mode of the key: %v", st.Mode())
+	}
+	check := func(s *Store) {
+		t.Helper()
+		m := must[[]Mirror](t)(s.Mirrors(ctx, 1))
+		if m[0].Secret != "plain-mirror" || m[0].Locked || m[1].Secret != "" || m[1].Locked {
+			t.Errorf("%+v", m)
+		}
+		if c := must[Connection](t)(s.Connection(ctx, 1, "gitlab")); c.Token != "plain-token" || c.Refresh != "plain-refresh" {
+			t.Errorf("%+v", c)
+		}
+	}
+	check(s)
+	if err := s.Connect(ctx, 1, Connection{Service: "github", Subject: "8", Login: "k", Token: "plain-other", SignIn: true}); err != nil {
+		t.Fatal(err)
+	}
+	must[Mirror](t)(s.AddMirror(ctx, 1, Mirror{URL: "ssh://git@example.org/z", Secret: "plain-key"}))
+	// The files hold nothing readable, also not in the journal of an open one.
+	for _, f := range must[[]string](t)(filepath.Glob(path + "*")) {
+		if strings.Contains(string(must[[]byte](t)(os.ReadFile(f))), "plain-") {
+			t.Errorf("%s has a secret in plain text", filepath.Base(f))
+		}
+	}
+	// A secret cannot be moved to an address that somebody else controls.
+	s.db.Exec("UPDATE mirrors SET secret = (SELECT secret FROM mirrors WHERE id = 1) WHERE id = 2")
+	if m := must[Mirror](t)(s.Mirror(ctx, 1, 2)); !m.Locked || m.Secret != "" {
+		t.Errorf("moved: %+v", m)
+	}
+	s.db.Exec("UPDATE mirrors SET secret = '' WHERE id = 2")
+	s.Close()
+	s = must[*Store](t)(Open(path, ""))
+	check(s)
+	s.Close()
+
+	// With another key everything else goes on working.
+	other := filepath.Join(t.TempDir(), "key")
+	if _, err := Open(path, other); err == nil {
+		t.Error("a key file that is missing is not noticed")
+	}
+	os.WriteFile(other, []byte("short"), 0o600)
+	if _, err := Open(path, other); err == nil {
+		t.Error("a short key is accepted")
+	}
+	os.WriteFile(other, []byte(strings.Repeat("k", 40)), 0o600)
+	s = must[*Store](t)(Open(path, other))
+	if m := must[[]Mirror](t)(s.Mirrors(ctx, 1)); !m[0].Locked || m[0].Secret != "" {
+		t.Errorf("%+v", m[0])
+	}
+	if c := must[Connection](t)(s.Connection(ctx, 1, "github")); c.Token != "" || !c.SignIn {
+		t.Errorf("%+v", c)
+	}
+	s.Close()
+	s = must[*Store](t)(Open(path, "")) // the right key is back
+	defer s.Close()
+	check(s)
 }

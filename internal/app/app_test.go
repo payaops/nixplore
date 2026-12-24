@@ -384,6 +384,36 @@ func TestMirrorOps(t *testing.T) {
 	}
 }
 
+func TestConnectionOps(t *testing.T) {
+	a, ctx := open(t, false)
+	call[*FlakeView](t, a, ctx, "create_flake", `{"name":"x","units":[{"kind":"devshell","name":"default"}]}`)
+	if l := call[*ConnectionList](t, a, ctx, "list_connections", `{}`); len(l.Connections) != 3 || l.Connections[0].Push {
+		t.Errorf("%+v", l)
+	}
+	fails(t, a, ctx, "connect_account", `{"service":"github"}`, Invalid, "Create one with the scope repo at https://github.com/")
+	fails(t, a, ctx, "connect_account", `{"service":"sourcehut","token":"x"}`, Invalid, "github, gitlab or codeberg")
+	fails(t, a, ctx, "disconnect_account", `{"service":"github"}`, NotFound, "no account at GitHub")
+	fails(t, a, ctx, "create_mirror", `{"flake":"x","service":"github"}`, Rejected, "not connected")
+	fails(t, a, ctx, "create_mirror", `{"flake":"x","service":"github","repository":"-x"}`, Invalid, "letters, digits")
+	fails(t, a, ctx, "change_email", `{"email":"a@example.org"}`, Unavailable, "does not send messages")
+
+	// The address of a repository is enough when the account is connected.
+	me := ActorFrom(ctx).User.ID
+	if err := a.Store.Connect(ctx, me, store.Connection{Service: "gitlab", Subject: "1", Login: "kim", Token: "t", Expires: time.Now().Add(-time.Hour), Refresh: "r"}); err != nil {
+		t.Fatal(err)
+	}
+	if m := call[*store.Mirror](t, a, ctx, "add_mirror", `{"flake":"x","url":"https://gitlab.com/kim/x"}`); m.Service != "gitlab" || m.URL != "https://gitlab.com/kim/x.git" {
+		t.Errorf("%+v", m)
+	}
+	for _, x := range []string{`"url":"https://gitlab.com.example.org/kim/x"`, `"url":"https://gitlab.com/kim/y","token":"own"`, `"url":"git@gitlab.com:kim/x.git"`} {
+		if m := call[*store.Mirror](t, a, ctx, "add_mirror", `{"flake":"x",`+x+`}`); m.Service != "" {
+			t.Errorf("%s gets the token of the connected account", x)
+		}
+	}
+	// The command line cannot renew a login of the website.
+	fails(t, a, ctx, "create_mirror", `{"flake":"x","service":"gitlab"}`, Failed, "can only be renewed by the server")
+}
+
 func needNix(t *testing.T) {
 	t.Helper()
 	if os.Getenv("NIXPLORE_NIX_TESTS") == "" {

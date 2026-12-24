@@ -149,9 +149,13 @@
   on("change", "input[type=file][data-into]", async (input) => {
     const file = input.files[0];
     if (!file) return;
-    document.getElementById(input.dataset.into).value = await file.text();
+    const fill = (field, value) => {
+      field.value = value;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    fill(document.getElementById(input.dataset.into), await file.text());
     const path = document.getElementById(input.dataset.path);
-    if (path && !path.value) path.value = file.name;
+    if (path && !path.value) fill(path, file.name);
   });
 
   // Several files, such as an existing configuration, become one JSON value.

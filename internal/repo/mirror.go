@@ -102,6 +102,9 @@ func NewKey(comment string) (private, public string, err error) {
 // ErrDiverged is returned when the remote has commits of its own.
 var ErrDiverged = errors.New("the repository contains commits that did not come from nixplore; push with force to replace them")
 
+// ErrLogin is returned when the remote does not accept the user or the token.
+var ErrLogin = errors.New("refuses the login: check the user name, and that the access token may write to the repository")
+
 // Push sends the main branch and all tags to a remote.
 func (r *Repo) Push(ctx context.Context, to Remote, force bool) error {
 	env := append([]string{"GIT_ALLOW_PROTOCOL=https:ssh"}, isolated...)
@@ -157,7 +160,7 @@ func (r *Repo) Push(ctx context.Context, to Remote, force bool) error {
 	case strings.Contains(e.Status, "[rejected]"):
 		return ErrDiverged
 	case strings.Contains(out, "Authentication failed") || strings.Contains(out, "could not read Username") || strings.Contains(out, "403"):
-		return fmt.Errorf("%s refuses the login: check the user name, and that the access token may write to the repository", host)
+		return fmt.Errorf("%s %w", host, ErrLogin)
 	case strings.Contains(out, "Permission denied"):
 		return fmt.Errorf("%s refuses the key: add the public key of this mirror to the repository, with write access", host)
 	case strings.Contains(out, "not found") || strings.Contains(out, "does not exist") || strings.Contains(out, "does not appear to be a git repository"):

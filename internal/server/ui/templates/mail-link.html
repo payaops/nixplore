@@ -1,0 +1,11 @@
+{{define "main"}}{{$v := .Data.Visit}}<div class="stack">
+  <h1 class="center">{{if $v.Confirm}}Confirm your address{{else if $v.Account}}Log in to nixplore{{else}}Create your account{{end}}</h1>
+  {{with .Data.Error}}<div class="flash error" role="alert">{{icon "alert"}}<p class="grow">{{upper .}}</p></div>{{end}}
+  <form class="box box-body" method="post" action="/login/email/confirm" hx-boost="false">
+    <input type="hidden" name="token" value="{{.Data.Token}}">
+    {{if $v.Confirm}}<p class="mb">Links to log in as <b>{{$v.Account}}</b> will be sent to <b class="break">{{$v.Email}}</b>.</p><button class="btn primary block">Use this address</button>
+    {{else if $v.Account}}<button class="btn primary block">{{icon "sign-in"}} Log in as {{$v.Account}}</button>
+    {{else}}<div class="field"><label for="name">Name</label><input class="block" id="name" name="name" value="{{$v.Suggest}}" autocomplete="username" autocapitalize="none" required autofocus><div class="hint">Lowercase letters, digits, dashes and underscores. Others see it next to what you publish, and it cannot be changed later. Your address {{$v.Email}} is not shown.</div></div>
+    <button class="btn primary block">Create the account</button>{{end}}
+  </form>
+</div>{{end}}

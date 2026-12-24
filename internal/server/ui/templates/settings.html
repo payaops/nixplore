@@ -3,6 +3,7 @@
 <div class="cols menu">
 <nav class="sticky" aria-label="Settings"><ul class="menu-list across">
   <li><a href="#account" hx-boost="false">{{icon "person"}} Account</a></li>
+  <li><a href="#connections" hx-boost="false">{{icon "mirror"}} Connected accounts</a></li>
   <li><a href="#tokens" hx-boost="false">{{icon "key"}} Access tokens</a></li>
   {{if .Data.Users}}<li><a href="#users" hx-boost="false">{{icon "people"}} People</a></li>{{end}}
   <li><a href="#index" hx-boost="false">{{icon "database"}} Search index</a></li>
@@ -17,10 +18,26 @@
       <div class="field"><label for="git_email">Email in commits</label><input class="block" id="git_email" name="git_email" type="email" value="{{$me.GitEmail}}" placeholder="Not shown when it is empty"></div></div>
       <button class="btn">Save</button>
     </form>
-    {{if .Accounts}}<form class="box-foot" method="post" action="/settings/password">
-      <p class="strong">Change the password</p>
-      <div class="inline-form"><input type="password" name="old_password" placeholder="Old password" aria-label="Old password" autocomplete="current-password" required><input type="password" name="password" placeholder="New password" aria-label="New password" autocomplete="new-password" minlength="10" required><input type="password" name="again" placeholder="New password again" aria-label="New password again" autocomplete="new-password" minlength="10" required><button class="btn">Change</button></div>
+    {{if and .Accounts .Data.Mail}}<form class="box-foot" method="post" action="/settings/email">
+      <p class="strong">Log in by email</p>
+      <p class="muted small">{{with $me.Email}}Links to log in are sent to <b class="break">{{.}}</b>. To change that, enter another address.{{else}}Add your address, then you can log in with a link instead of a password.{{end}} Others do not see it.</p>
+      <div class="inline-form mt-sm"><input type="email" name="email" class="grow" placeholder="you@example.org" aria-label="Email address" autocomplete="email" required><button class="btn">Send a link to confirm it</button></div>
     </form>{{end}}
+    {{if .Accounts}}<form class="box-foot" method="post" action="/settings/password">
+      <p class="strong">{{if $me.Password}}Change the password{{else}}Set a password{{end}}</p>
+      <div class="inline-form">{{if $me.Password}}<input type="password" name="old_password" placeholder="Old password" aria-label="Old password" autocomplete="current-password" required>{{end}}<input type="password" name="password" placeholder="New password" aria-label="New password" autocomplete="new-password" minlength="10" required><input type="password" name="again" placeholder="New password again" aria-label="New password again" autocomplete="new-password" minlength="10" required><button class="btn">{{if $me.Password}}Change{{else}}Set{{end}}</button></div>
+    </form>{{end}}
+  </section>
+  <section class="box" id="connections">
+    <div class="box-head"><h2>Connected accounts</h2></div>
+    <div class="box-body"><p class="muted">nixplore creates repositories in these accounts and pushes your releases there, when you add a mirror to a flake.</p></div>
+    {{range .Data.Connections}}<div class="box-row top">{{if eq (print .Service) "github"}}{{icon "mark-github"}}{{else}}{{icon "repo" "muted"}}{{end}}
+      <div class="grow"><b>{{.Title}}</b>{{with .Login}} <span class="muted">{{.}}</span>{{end}}{{if .Push}} <span class="label green">Mirrors</span>{{end}}{{if and .SignIn $.Accounts}} <span class="label">Login</span>{{end}}
+        {{if and .Web (not .Push)}}<div class="small muted">{{if eq (print .Service) "codeberg"}}Codeberg cannot limit what a connected program may do, so nixplore gets access to the whole account. A token can be limited.{{else if eq (print .Service) "github"}}nixplore gets access to your repositories{{if $.Accounts}}, and you can log in here with GitHub{{end}}.{{else}}nixplore gets access to your projects.{{end}}</div>{{end}}
+        {{if not .Push}}<details class="small mt-sm"{{if not .Web}} open{{end}}><summary class="muted">Connect with a token</summary><form class="inline-form mt-sm" method="post" action="/settings/connect"><input type="hidden" name="service" value="{{.Service}}"><input class="grow" type="password" name="token" placeholder="Access token" aria-label="Access token of {{.Title}}" autocomplete="off" required><button class="btn sm">Connect</button></form>
+          <p class="muted mt-sm"><a href="{{.TokenPage}}" target="_blank" rel="noreferrer">Create a token at {{.Title}}</a> with {{.TokenRights}}.</p></details>{{end}}</div>
+      {{if and .Web (not .Push)}}<a class="btn sm" href="/settings/connect/{{.Service}}" hx-boost="false">Connect</a>{{end}}
+      {{if .Login}}<form method="post" action="/settings/disconnect"><input type="hidden" name="service" value="{{.Service}}"><button class="btn sm red">Disconnect</button></form>{{end}}</div>{{end}}
   </section>
   <section class="box" id="tokens">
     <div class="box-head"><h2>Access tokens</h2></div>
@@ -33,10 +50,10 @@
   </section>
   {{if .Data.Users}}<section class="box" id="users">
     <div class="box-head"><h2>People</h2></div>
-    {{range .Data.Users}}<div class="box-row"><span class="avatar sm">{{slice .Name 0 1}}</span><div class="grow"><b>{{.Name}}</b><div class="small muted">Since {{date .Created}}</div></div>
+    {{range .Data.Users}}<div class="box-row"><span class="avatar sm">{{slice .Name 0 1}}</span><div class="grow"><b>{{.Name}}</b><div class="small muted">Since {{date .Created}}{{with .Email}} · {{.}}{{end}}</div></div>
       {{if ne .Name $me.Name}}<form class="row" method="post" action="/settings/user-role"><input type="hidden" name="name" value="{{.Name}}"><select name="role" aria-label="Role of {{.Name}}">{{$u := .}}{{range $.Data.Roles}}<option{{if eq . $u.Role}} selected{{end}}>{{.}}</option>{{end}}</select><button class="btn sm">Change</button></form>
       <details class="dropdown"><summary class="btn sm red">Delete</summary><form class="drop pad" method="post" action="/settings/user-delete"><input type="hidden" name="name" value="{{.Name}}"><p>This deletes the account and all of its flakes. Type <b>{{.Name}}</b> to confirm.</p><div class="row"><input name="confirm" aria-label="Name" autocomplete="off" required><button class="btn sm red">Delete</button></div></form></details>{{else}}<span class="label">{{.Role}}</span>{{end}}</div>{{end}}
-    <form class="box-foot inline-form" method="post" action="/settings/user"><input name="name" placeholder="Name" aria-label="Name" autocapitalize="none" autocomplete="off" required><input type="password" name="password" placeholder="Password, made up when empty" aria-label="Password" autocomplete="new-password" minlength="10"><select name="role" aria-label="Role"><option value="member">member: edits and shares</option><option value="builder" selected>builder: also runs Nix</option><option value="admin">admin: also manages people</option></select><button class="btn">Add</button></form>
+    <form class="box-foot inline-form" method="post" action="/settings/user"><input name="name" placeholder="Name" aria-label="Name" autocapitalize="none" autocomplete="off" required><input type="email" name="email" placeholder="Email, optional" aria-label="Email address" autocomplete="off"><input type="password" name="password" placeholder="Password, made up when empty" aria-label="Password" autocomplete="new-password" minlength="10"><select name="role" aria-label="Role"><option value="member">member: edits and shares</option><option value="builder" selected>builder: also runs Nix</option><option value="admin">admin: also manages people</option></select><button class="btn">Add</button></form>
   </section>{{end}}
   <section class="box" id="index">
     <div class="box-head"><h2 class="grow">Search index</h2>{{if .Can "admin"}}<form method="post" action="/settings/index"><button class="btn sm">{{icon "sync"}} Refresh now</button></form>{{end}}</div>
