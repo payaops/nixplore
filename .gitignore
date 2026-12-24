@@ -1,0 +1,22 @@
+# Builds
+/nixplore
+/result
+/result-*
+*.test
+*.out
+
+# Local data
+*.db
+*.db-shm
+*.db-wal
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# Tools
+.direnv/
+.DS_Store
