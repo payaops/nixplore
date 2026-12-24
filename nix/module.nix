@@ -27,6 +27,7 @@ let
     "digitalocean"
   ];
   socket = "/run/nixplore-build.sock";
+  ownNetwork = cfg.builds.on == "vm" && cfg.builds.ownNetwork;
   # Options of the command that are only given when they are set.
   limits = lib.filterAttrs (_: v: v != null) {
     limit-minutes = cfg.limits.minutes;
@@ -231,6 +232,19 @@ in
         type = lib.types.ints.positive;
         default = 60;
         description = "Size of the disk of a virtual machine in GiB. Only what is written takes space, in {file}`/var/tmp`.";
+      };
+
+      ownNetwork = lib.mkOption {
+        type = lib.types.bool;
+        default = config.boot.isContainer;
+        defaultText = lib.literalExpression "config.boot.isContainer";
+        description = ''
+          Give the virtual machines a network namespace with its own firewall,
+          instead of relying on the address filter of systemd alone. That filter
+          has no effect in many containers, and no machine starts without a
+          working one. The machines then only use IPv4, cannot send mail over
+          port 25, and this server forwards IPv4 packets.
+        '';
       };
 
       image = lib.mkOption {
@@ -466,8 +480,29 @@ in
       };
     };
 
+    systemd.services.nixplore-build-network = lib.mkIf ownNetwork {
+      description = "Network of the virtual machines for builds";
+      # A firewall that starts again may remove all rules.
+      after = [ "nftables.service" ];
+      partOf = [ "nftables.service" ];
+      path = [
+        pkgs.iproute2
+        pkgs.nftables
+      ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        ExecStart = "${pkgs.runtimeShell} ${./build-network.sh} up";
+        ExecStop = "${pkgs.runtimeShell} ${./build-network.sh} down";
+      };
+    };
+    networking.dhcpcd.denyInterfaces = lib.mkIf ownNetwork [ "nxb0" ];
+    networking.networkmanager.unmanaged = lib.mkIf ownNetwork [ "interface-name:nxb0" ];
+
     systemd.services."nixplore-build@" = lib.mkIf (cfg.builds.on == "vm") {
       description = "Virtual machine for a build";
+      requires = lib.mkIf ownNetwork [ "nixplore-build-network.service" ];
+      after = lib.mkIf ownNetwork [ "nixplore-build-network.service" ];
       path = [ pkgs.qemu_kvm ];
       environment.TMPDIR = "/var/tmp";
       serviceConfig = {
@@ -483,6 +518,7 @@ in
           "--disk"
           cfg.builds.disk
         ];
+        NetworkNamespacePath = lib.mkIf ownNetwork "/run/netns/nixplore-build";
         StandardInput = "socket";
         StandardOutput = "socket";
         StandardError = "journal";

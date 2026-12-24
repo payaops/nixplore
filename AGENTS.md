@@ -30,7 +30,7 @@ One Go program without generated code and without a JavaScript build.
 | `internal/server` | website (htmx, templates in `ui/`), REST API, git, MCP |
 | `internal/cli` | command line |
 | `internal/agent` | texts for agents |
-| `nix/`, `flake.nix` | package, NixOS module and its test, system of the virtual machines for builds |
+| `nix/`, `flake.nix` | package, NixOS module and its test, system and network of the virtual machines for builds |
 
 ## Rules
 

@@ -206,7 +206,8 @@ services.nixplore = {
   `services.nixplore.jobs` says. The server needs `/dev/kvm`: a rented server
   often has none, and a container needs the device passed through. Without it a
   machine is emulated, which is many times slower. No machine
-  starts where the firewall of systemd does not work, as in many containers.
+  starts where the firewall of systemd does not work, as in many containers;
+  `builds.ownNetwork` replaces it there, see below.
 - `hetzner` and `digitalocean` rent a server for each job, which you pay by the
   hour. Put an API token into `builds.tokenFile`, best of a project that has
   nothing else in it, and set `limits.allMinutes`, so that you know what it costs
@@ -228,9 +229,35 @@ are the default with `signUpRole = "builder"`, and 0 switches one off:
 
 `nixplore job usage` and the settings show what is left. An administrator can give
 one account more with `nixplore user update NAME --minutes-per-day 600`, and has no
-limits. Without NixOS the options of `nixplore serve` do the same, see
-`nixplore serve --help`; `--build-on vm` needs the service from
-[nix/module.nix](nix/module.nix).
+limits.
+
+#### In a container
+
+A container, such as one of Proxmox, needs two things for `builds.on = "vm"`:
+
+- The device `/dev/kvm`. On Proxmox: `pct set ID --dev0 /dev/kvm,mode=0666`, and
+  allow nesting.
+- A network of its own for the machines, because the address filter of systemd has
+  no effect in most containers. `builds.ownNetwork = true` makes one, and is the
+  default when `boot.isContainer` is set. The machines then use IPv4 only and
+  cannot send mail over port 25.
+
+#### Without NixOS
+
+The options of `nixplore serve` do the same as those of the module, see
+`nixplore serve --help`. For `--build-on vm` the flake builds the systemd units that
+start the machines, with a network of their own. They need Nix, a user and a group
+`nixplore`, and a group `kvm`:
+
+```sh
+nix build .#build-service --out-link /nix/var/nix/gcroots/nixplore-build-service
+cp /nix/var/nix/gcroots/nixplore-build-service/* /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now nixplore-build.socket
+nixplore serve --build-on vm --build-socket /run/nixplore-build.sock …
+```
+
+Repeat the first three commands after an update of nixplore.
 
 ### Secrets
 

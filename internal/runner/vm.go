@@ -132,7 +132,7 @@ func closed() error {
 		if ip := <-open; ip != "" {
 			return fmt.Errorf("the firewall of this service does not work: a virtual machine could reach this computer at %s, so none is started. "+
 				"The settings IPAddressDeny and RestrictNetworkInterfaces of systemd need BPF, which containers often do not allow. "+
-				"Use a server that is not a container, or --build-on with a cloud provider", ip)
+				"Give the machines a network of their own, on NixOS with services.nixplore.builds.ownNetwork, or use a server that is not a container, or --build-on with a cloud provider", ip)
 		}
 	}
 	return nil
