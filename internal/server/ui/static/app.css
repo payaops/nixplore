@@ -477,3 +477,9 @@ section[id], form[id], div[id] { scroll-margin-top: 16px; }
   #flash { padding: 0 16px; }
   .hide-small { display: none; }
 }
+
+/* ---------- limits ---------- */
+progress { display: block; width: 100%; appearance: none; height: 8px; border: 0; border-radius: 4px; overflow: hidden; background: var(--bg-subtle); accent-color: var(--accent-strong); }
+progress::-webkit-progress-bar { background: var(--bg-subtle); }
+progress::-webkit-progress-value { background: var(--accent-strong); }
+progress::-moz-progress-bar { background: var(--accent-strong); }

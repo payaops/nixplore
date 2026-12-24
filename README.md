@@ -47,7 +47,13 @@ nixplore set laptop services.openssh.enable true
 nixplore check laptop
 nixplore release create laptop
 nixplore deploy plan laptop        # all ways to use it, with commands
+nixplore watch laptop              # edits, releases and jobs as they happen
 ```
+
+Open pages follow along: when an agent, a command or another window changes a
+flake, its pages show it by themselves, and the output of a job appears while it
+is written. A page never replaces something you are typing; it shows a message
+with a button instead.
 
 ## Put a configuration on a machine
 
@@ -61,6 +67,22 @@ nixplore deploy plan laptop        # all ways to use it, with commands
 
 The script behind the links also works alone, for any flake: `nixplore script`
 prints it, and a running server has it at `/install.sh`.
+
+### A new server in the cloud
+
+nixplore can rent the server as well, in your own account at Hetzner Cloud or
+DigitalOcean:
+
+```sh
+nixplore cloud connect hetzner --token @token.txt
+nixplore cloud sizes hetzner
+nixplore cloud create NAME nixos/web --provider hetzner
+```
+
+The last command says what the server costs and asks before it rents anything. It
+checks the configuration first, and deletes the server again when the installation
+fails. `nixplore cloud servers` lists your servers and `nixplore cloud delete NAME`
+deletes one. Changes are deployed over SSH, as to any other machine.
 
 ## Mirrors
 
@@ -123,9 +145,10 @@ With accounts, everybody has their own flakes and access tokens. On NixOS:
 ```
 
 Accounts are created in the settings or with `nixplore user create NAME`. The role
-`member` edits and shares flakes. The role `builder` also runs Nix on the server,
-for checks, builds and releases; a build runs the code of the flake there, so give
-it to people you trust.
+`member` edits and shares flakes. The role `builder` also runs Nix, for checks,
+builds, releases and deployments. That runs the code of the flake, which can read
+whatever the service can read. So give the role to people you trust, or let every
+job run on a machine of its own.
 
 ### Logging in with email and GitHub
 
@@ -134,7 +157,8 @@ one click:
 
 ```nix
 services.nixplore = {
-  signUp = true; # everybody can create an account with the role member
+  signUp = true; # everybody can create an account
+  signUpRole = "member"; # or "builder", see the next section
   mail = {
     server = "smtp://nixplore%40example.org@mail.example.org:587";
     from = "nixplore@example.org";
@@ -160,12 +184,59 @@ be limited.
 
 Without `signUp` an administrator creates the accounts. With an email address,
 `nixplore user create NAME --email ADDRESS`, people log in with a link or with the
-GitHub account that has this address. 
+GitHub account that has this address.
+
+### Builds for everybody
+
+With `signUpRole = "builder"` everybody with an account can check, build and
+deploy. A server like this only starts when each job gets a machine of its
+own, which is deleted when the job is over:
+
+```nix
+services.nixplore = {
+  signUp = true;
+  signUpRole = "builder";
+  builds.on = "vm"; # or "hetzner" or "digitalocean"
+  limits.minutes = 120; # of builds in 24 hours, for each account
+};
+```
+
+- `vm` starts a virtual machine on the server, with 8 GiB of memory and 4 cores
+  (`builds.memory`, `builds.cores`), for as many jobs at the same time as
+  `services.nixplore.jobs` says. The server needs `/dev/kvm`: a rented server
+  often has none, and a container needs the device passed through. Without it a
+  machine is emulated, which is many times slower. No machine
+  starts where the firewall of systemd does not work, as in many containers.
+- `hetzner` and `digitalocean` rent a server for each job, which you pay by the
+  hour. Put an API token into `builds.tokenFile`, best of a project that has
+  nothing else in it, and set `limits.allMinutes`, so that you know what it costs
+  at most. The servers are deleted, also those that were left over when nixplore
+  was stopped. Look at the bill now and then all the same.
+
+The machines reach the internet, but not the server and its network. These limits
+are the default with `signUpRole = "builder"`, and 0 switches one off:
+
+| `limits.` | | |
+| --- | --- | --- |
+| `minutes` | 120 | minutes of builds in 24 hours for each account |
+| `allMinutes` | 0 | the same for all accounts together |
+| `jobMinutes` | 60 | minutes until a job is stopped |
+| `jobs` | 1 | jobs of an account at the same time |
+| `waiting` | 5 | jobs of an account that wait or run |
+| `storage` | 10240 | MiB of images for each account |
+| `keepDays` | 7 | days until images are deleted |
+
+`nixplore job usage` and the settings show what is left. An administrator can give
+one account more with `nixplore user update NAME --minutes-per-day 600`, and has no
+limits. Without NixOS the options of `nixplore serve` do the same, see
+`nixplore serve --help`; `--build-on vm` needs the service from
+[nix/module.nix](nix/module.nix).
+
 ### Secrets
 
-Passwords are stored as hashes. Tokens of connected accounts, and tokens and SSH
-keys of mirrors, are encrypted in the database. The key is made on the first
-start: `secret.key` in the data folder. Do not put it into the same backup as the
+Passwords are stored as hashes. Tokens of connected accounts and cloud providers,
+and tokens and SSH keys of mirrors, are encrypted in the database. The key is made
+on the first start: `secret.key` in the data folder. Do not put it into the same backup as the
 database, or keep it in another place: `services.nixplore.keyFile` on NixOS, or
 the variable `NIXPLORE_KEY_FILE`, name a file with at least 32 random characters.
 Without the key these accounts and mirrors have to be connected again; everything

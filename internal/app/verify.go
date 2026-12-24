@@ -21,7 +21,7 @@ func (p *pipeline) verify(ctx context.Context, u *model.Unit, log func(string)) 
 	out := p.results[u.Ref()].Out
 	p.mu.Unlock()
 	log("Checking the store paths of " + out)
-	if err := p.a.Nix.Verify(ctx, out, log); err != nil {
+	if err := p.nix().Verify(ctx, out, log); err != nil {
 		return "", err
 	}
 	note := "store paths are intact"
@@ -50,7 +50,7 @@ func (p *pipeline) verify(ctx context.Context, u *model.Unit, log func(string)) 
 // rebuild builds a package again and compares the results.
 func (p *pipeline) rebuild(ctx context.Context, u *model.Unit, log func(string)) (string, error) {
 	log("Building the package a second time")
-	_, err := p.a.Nix.Run(ctx, nix.Command{Args: []string{"build", "--rebuild", "--no-link", "path:" + p.dir + "#" + p.attr(ctx, u)}, Log: log})
+	_, err := p.nix().Run(ctx, nix.Command{Args: []string{"build", "--rebuild", "--no-link", "path:" + p.dir + "#" + p.attr(ctx, u)}, Log: log})
 	if err == nil {
 		return "builds the same every time", nil
 	}
@@ -66,10 +66,13 @@ func (p *pipeline) enter(ctx context.Context, u *model.Unit, log func(string)) (
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return "", err
 	}
+	if err := p.push(ctx, p.dir); err != nil {
+		return "", err
+	}
 	limited, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	log("Entering the shell")
-	_, err := p.a.Nix.Run(limited, nix.Command{Args: []string{"develop", "--ignore-environment", "--keep", "HOME", "path:" + p.dir + "#" + p.attr(ctx, u), "--command", "true"},
+	_, err := p.nix().Run(limited, nix.Command{Args: []string{"develop", "--ignore-environment", "--keep", "HOME", "path:" + p.dir + "#" + p.attr(ctx, u), "--command", "true"},
 		Dir: home, Env: []string{"HOME=" + home}, Log: log})
 	if err != nil && ctx.Err() == nil && limited.Err() != nil {
 		return "", problem(Failed, "the shell does not start within two minutes, look at its start script")
@@ -80,15 +83,15 @@ func (p *pipeline) enter(ctx context.Context, u *model.Unit, log func(string)) (
 // boot starts a system in a virtual machine and waits until it is up. Disks,
 // boot loader and hardware are replaced by those of the virtual machine.
 func (p *pipeline) boot(ctx context.Context, u *model.Unit, log func(string)) (string, error) {
-	if s := gen.System(p.f.Doc, u); s != p.a.Nix.System(ctx) {
+	if s := gen.System(p.f.Doc, u); s != p.nix().System(ctx) {
 		return "not started because it is made for " + s, nil
 	}
-	if _, err := os.Stat("/dev/kvm"); err != nil {
+	if !p.has(ctx, "/dev/kvm") {
 		return "not started because this machine has no KVM", nil
 	}
 	log("Starting the system in a virtual machine")
 	var report []string
-	_, err := p.a.Nix.Run(ctx, nix.Command{Args: []string{"build", "--impure", "--no-link", "--print-build-logs", "--expr", BootTest(p.dir, u)}, Log: func(l string) {
+	_, err := p.nix().Run(ctx, nix.Command{Args: []string{"build", "--impure", "--no-link", "--print-build-logs", "--expr", BootTest(p.dir, u)}, Log: func(l string) {
 		log(l)
 		if _, s, ok := strings.Cut(l, "nixplore: "); ok && !strings.Contains(l, "print(") {
 			report = append(report, s)

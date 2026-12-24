@@ -27,7 +27,9 @@ type User struct {
 	GitName  string    `json:"git_name,omitempty" jsonschema:"author of the commits of releases"`
 	GitEmail string    `json:"git_email,omitempty"`
 	Created  time.Time `json:"created"`
-	Password string    `json:"-"` // hash, empty when the account cannot log in
+	// Minutes of builds in 24 hours: 0 for what the server allows, -1 for no limit.
+	Minutes  int    `json:"minutes_per_day,omitempty" jsonschema:"minutes of builds in 24 hours when it differs from the limit of the server; -1 for no limit"`
+	Password string `json:"-"` // hash, empty when the account cannot log in
 }
 
 // CanBuild reports whether the account may run Nix on this machine.
@@ -36,12 +38,12 @@ func (u *User) CanBuild() bool { return u != nil && (u.Role == Builder || u.Role
 // IsAdmin reports whether the account manages this server.
 func (u *User) IsAdmin() bool { return u != nil && u.Role == Admin }
 
-const userColumns = "u.id, u.name, u.role, u.git_name, u.git_email, u.created, u.password, u.email"
+const userColumns = "u.id, u.name, u.role, u.git_name, u.git_email, u.created, u.password, u.email, u.minutes"
 
 func scanUser(r scanner) (*User, error) {
 	var u User
 	var created int64
-	if err := r.Scan(&u.ID, &u.Name, &u.Role, &u.GitName, &u.GitEmail, &created, &u.Password, &u.Email); err != nil {
+	if err := r.Scan(&u.ID, &u.Name, &u.Role, &u.GitName, &u.GitEmail, &created, &u.Password, &u.Email, &u.Minutes); err != nil {
 		return nil, translate(err)
 	}
 	u.Created = at(created)
@@ -81,7 +83,7 @@ func (s *Store) Users(ctx context.Context) ([]*User, error) {
 
 // UpdateUser saves everything but the name of an account.
 func (s *Store) UpdateUser(ctx context.Context, u *User) error {
-	return s.exec(ctx, "UPDATE users SET password = ?, role = ?, git_name = ?, git_email = ?, email = ? WHERE id = ?", u.Password, u.Role, u.GitName, u.GitEmail, u.Email, u.ID)
+	return s.exec(ctx, "UPDATE users SET password = ?, role = ?, git_name = ?, git_email = ?, email = ?, minutes = ? WHERE id = ?", u.Password, u.Role, u.GitName, u.GitEmail, u.Email, u.Minutes, u.ID)
 }
 
 // DeleteUser removes an account with everything it owns.

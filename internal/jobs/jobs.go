@@ -8,9 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,13 +41,15 @@ type Manager struct {
 	wg   sync.WaitGroup
 	mu   sync.Mutex
 	runs map[int64]*Run
+	busy map[int64]int // running jobs by account
+	free chan struct{} // closed when a job of anybody ends
 }
 
 // New creates a manager that writes logs to dir and runs a limited number of
 // jobs at the same time.
 func New(s *store.Store, dir string, parallel int) *Manager {
 	ctx, stop := context.WithCancelCause(context.Background())
-	return &Manager{store: s, dir: dir, slots: make(chan struct{}, max(1, parallel)), base: ctx, stop: stop, runs: map[int64]*Run{},
+	return &Manager{store: s, dir: dir, slots: make(chan struct{}, max(1, parallel)), base: ctx, stop: stop, runs: map[int64]*Run{}, busy: map[int64]int{}, free: make(chan struct{}),
 		Describe: func(err error) any { return map[string]string{"message": err.Error()} }}
 }
 
@@ -65,7 +71,7 @@ func (m *Manager) Recover(ctx context.Context) error {
 			}
 		}
 		j.Error, _ = json.Marshal(map[string]string{"message": "nixplore was stopped while the job was running. Start it again."})
-		if err := m.store.UpdateJob(ctx, j); err != nil {
+		if err := errors.Join(m.store.UpdateJob(ctx, j), m.store.DropUsage(ctx, j.ID)); err != nil {
 			return err
 		}
 	}
@@ -91,6 +97,13 @@ type Spec struct {
 	User, Flake int64
 	Kind, Title string
 	Steps       []store.Step
+	Builds      bool // runs Nix, so it counts for the minutes of the account
+	// PerUser is how many jobs of the account may run at the same time, 0 for
+	// any number.
+	PerUser int
+	// Begin runs when it is the turn of the job. The returned time is the most
+	// the job may take, 0 for no limit.
+	Begin func(id int64) (time.Duration, error)
 	// Done runs when the job is over, also when it never started because it was
 	// cancelled while it waited.
 	Done func()
@@ -117,7 +130,7 @@ func (m *Manager) Start(ctx context.Context, spec Spec, work func(context.Contex
 		return nil, err
 	}
 	running, cancel := context.WithCancelCause(m.base)
-	r := &Run{m: m, job: *job, log: log, cancel: cancel, done: make(chan struct{})}
+	r := &Run{m: m, job: *job, spec: spec, log: log, cancel: cancel, done: make(chan struct{}), news: make(chan struct{})}
 	m.mu.Lock()
 	m.runs[job.ID] = r
 	m.mu.Unlock()
@@ -133,6 +146,55 @@ func (m *Manager) Start(ctx context.Context, spec Spec, work func(context.Contex
 		m.mu.Unlock()
 	}()
 	return job, nil
+}
+
+// ErrTime is the cause of a context that ended because the job took too long.
+type ErrTime struct{ Limit time.Duration }
+
+func (e ErrTime) Error() string {
+	return fmt.Sprintf("the job was stopped because it took longer than %d minutes", int(math.Ceil(e.Limit.Minutes())))
+}
+
+// Running lists the jobs of this process that are not finished.
+func (m *Manager) Running() []int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Collect(maps.Keys(m.runs))
+}
+
+// turn waits until a job may run. Jobs that wait for others of the same
+// person do not keep anybody else waiting.
+func (m *Manager) turn(ctx context.Context, spec Spec) bool {
+	for {
+		m.mu.Lock()
+		free := m.free
+		if spec.PerUser <= 0 || m.busy[spec.User] < spec.PerUser {
+			select {
+			case m.slots <- struct{}{}:
+				m.busy[spec.User]++
+				m.mu.Unlock()
+				return true
+			default:
+			}
+		}
+		m.mu.Unlock()
+		select {
+		case <-free:
+		case <-ctx.Done():
+			return false
+		}
+	}
+}
+
+func (m *Manager) leave(user int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	<-m.slots
+	if m.busy[user]--; m.busy[user] == 0 {
+		delete(m.busy, user)
+	}
+	close(m.free)
+	m.free = make(chan struct{})
 }
 
 // Cancel stops a job, in this process or another one.
@@ -169,6 +231,71 @@ func (m *Manager) Wait(ctx context.Context, id int64) (*store.Job, error) {
 		case <-time.After(300 * time.Millisecond):
 		}
 	}
+}
+
+// Seen sums up the state of a job and its steps in a few letters. It differs as
+// soon as one of them changes.
+func Seen(j *store.Job) string {
+	h := fnv.New64a()
+	fmt.Fprintln(h, j.Status)
+	for _, s := range j.Steps {
+		fmt.Fprintf(h, "%q %s %q\n", s.ID, s.Status, s.Note)
+	}
+	return strconv.FormatUint(h.Sum64(), 36)
+}
+
+const (
+	// gather is how long News waits for more after something happened. Without
+	// it a build that prints a lot would cause a request for every line.
+	gather = 100 * time.Millisecond
+	// look is how often News looks after a job of another process.
+	look = 500 * time.Millisecond
+)
+
+// News returns the job as soon as its log is longer than from, its state is
+// not the seen one, or it is finished. A negative position ignores the log.
+// When ctx ends earlier it returns the job as it is.
+func (m *Manager) News(ctx context.Context, id, from int64, seen string) (*store.Job, error) {
+	alive := context.WithoutCancel(ctx)
+	for {
+		var news chan struct{} // stays nil when another process runs the job
+		m.mu.Lock()
+		r := m.runs[id]
+		m.mu.Unlock()
+		if r != nil {
+			r.mu.Lock()
+			news = r.news
+			r.mu.Unlock()
+		}
+		job, err := m.store.Job(alive, id)
+		if err != nil || job.Status.Done() {
+			return job, err
+		}
+		if Seen(job) != seen || from >= 0 && m.size(id) > from {
+			select {
+			case <-ctx.Done():
+			case <-time.After(gather):
+			}
+			return m.store.Job(alive, id)
+		}
+		var again <-chan time.Time
+		if r == nil {
+			again = time.After(look)
+		}
+		select {
+		case <-ctx.Done():
+			return job, nil
+		case <-news:
+		case <-again:
+		}
+	}
+}
+
+func (m *Manager) size(id int64) int64 {
+	if f, err := os.Stat(m.path(id)); err == nil {
+		return f.Size()
+	}
+	return 0
 }
 
 // Line is a line of a log.
@@ -211,10 +338,16 @@ type Run struct {
 	done   chan struct{}
 
 	mu    sync.Mutex
+	news  chan struct{} // closed and replaced when there is something new
 	job   store.Job
+	spec  Spec
 	log   *os.File
+	size  int // of the log
 	begun map[string]time.Time
 }
+
+// maxLog limits what a job can write to the disk.
+const maxLog = 32 << 20
 
 // ID is the number of the job.
 func (r *Run) ID() int64 { return r.job.ID }
@@ -240,12 +373,24 @@ func (r *Run) run(ctx context.Context, work func(context.Context, *Run) (any, er
 
 	var result any
 	var err error
-	select {
-	case r.m.slots <- struct{}{}:
-		defer func() { <-r.m.slots }()
+	if r.m.turn(ctx, r.spec) {
+		defer r.m.leave(r.spec.User)
 		r.update(func(j *store.Job) { j.Status, j.Started = store.Running, time.Now() })
-		result, err = guard(ctx, r, work)
-	case <-ctx.Done():
+		var limit time.Duration
+		if r.spec.Begin != nil {
+			limit, err = r.spec.Begin(r.job.ID)
+		}
+		if err == nil {
+			limited, stop := ctx, context.CancelFunc(func() {})
+			if limit > 0 {
+				limited, stop = context.WithTimeoutCause(ctx, limit, ErrTime{limit})
+			}
+			result, err = guard(limited, r, work)
+			if cause := context.Cause(limited); err != nil && ctx.Err() == nil && errors.As(cause, new(ErrTime)) {
+				err = cause
+			}
+			stop()
+		}
 	}
 	if ctx.Err() != nil && err == nil && result == nil {
 		err = context.Cause(ctx)
@@ -292,6 +437,13 @@ func (r *Run) update(change func(*store.Job)) {
 	defer r.mu.Unlock()
 	change(&r.job)
 	r.m.store.UpdateJob(context.Background(), &r.job) // the job may have been deleted
+	r.tell()
+}
+
+// tell wakes everybody who waits for news. The caller holds r.mu.
+func (r *Run) tell() {
+	close(r.news)
+	r.news = make(chan struct{})
 }
 
 // Logf writes a line that belongs to a step.
@@ -304,7 +456,14 @@ func (r *Run) Logger(step string) func(string) {
 	return func(text string) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
+		defer r.tell()
 		for _, l := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+			if r.size > maxLog {
+				return
+			}
+			if r.size += len(step) + len(l) + 2; r.size > maxLog {
+				l = "The log is too long, the rest is left out."
+			}
 			fmt.Fprintf(r.log, "%s\t%s\n", step, l)
 		}
 	}

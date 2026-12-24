@@ -17,8 +17,26 @@ let
     // lib.optionalAttrs (cfg.mail.server != null && cfg.mail.passwordFile != null) {
       mail-password-file = cfg.mail.passwordFile;
     }
+    // lib.optionalAttrs (atProvider && cfg.builds.tokenFile != null) {
+      build-token-file = cfg.builds.tokenFile;
+    }
     // lib.mapAttrs' (name: c: lib.nameValuePair "${name}-client-secret-file" c.secretFile) clients;
   home = "/var/lib/nixplore";
+  atProvider = lib.elem cfg.builds.on [
+    "hetzner"
+    "digitalocean"
+  ];
+  socket = "/run/nixplore-build.sock";
+  # Options of the command that are only given when they are set.
+  limits = lib.filterAttrs (_: v: v != null) {
+    limit-minutes = cfg.limits.minutes;
+    limit-all-minutes = cfg.limits.allMinutes;
+    limit-job-minutes = cfg.limits.jobMinutes;
+    limit-jobs = cfg.limits.jobs;
+    limit-waiting = cfg.limits.waiting;
+    limit-storage = cfg.limits.storage;
+    keep-days = cfg.limits.keepDays;
+  };
 in
 {
   options.services.nixplore = {
@@ -83,8 +101,22 @@ in
 
     signUp = lib.mkEnableOption "" // {
       description = ''
-        Whether everybody can create an account with the role member, by email
-        or with GitHub. Otherwise an administrator creates the accounts.
+        Whether everybody can create an account, by email or with GitHub.
+        Otherwise an administrator creates the accounts.
+      '';
+    };
+
+    signUpRole = lib.mkOption {
+      type = lib.types.enum [
+        "member"
+        "builder"
+      ];
+      default = "member";
+      description = ''
+        Role of the accounts that people create with signUp. A builder also runs
+        Nix, and with it the code of their flakes. That needs a machine of its
+        own for each job, see {option}`services.nixplore.builds.on`, and gets
+        limits, see {option}`services.nixplore.limits`.
       '';
     };
 
@@ -141,6 +173,118 @@ in
       }
     );
 
+    builds = {
+      on = lib.mkOption {
+        type = lib.types.enum [
+          "here"
+          "vm"
+          "hetzner"
+          "digitalocean"
+        ];
+        default = "here";
+        description = ''
+          Where Nix runs for the accounts. The code of a flake can read whatever
+          the service can read, so `here` is only for people you trust. With
+          `vm` each job gets a new virtual machine on this server, which needs
+          {file}`/dev/kvm`. With `hetzner` or `digitalocean` it gets a new server
+          there, which you pay by the hour. The machines are deleted afterwards.
+        '';
+      };
+
+      tokenFile = lib.mkOption {
+        type = lib.types.nullOr lib.types.path;
+        default = null;
+        example = "/run/secrets/nixplore-hetzner";
+        description = ''
+          File with an API token of the cloud provider. Use a project or an
+          account that has nothing else in it.
+        '';
+      };
+
+      size = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "cx33";
+        description = "Size of the servers at the cloud provider. By default the cheapest with 4 cores and 8 GiB of memory.";
+      };
+
+      location = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "fsn1";
+        description = "Location of the servers at the cloud provider. By default the cheapest.";
+      };
+
+      memory = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 8192;
+        description = "Memory of a virtual machine in MiB. {option}`services.nixplore.jobs` of them run at the same time.";
+      };
+
+      cores = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 4;
+        description = "Processor cores of a virtual machine.";
+      };
+
+      disk = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 60;
+        description = "Size of the disk of a virtual machine in GiB. Only what is written takes space, in {file}`/var/tmp`.";
+      };
+
+      image = lib.mkOption {
+        type = lib.types.package;
+        default = (pkgs.nixos [ ./machine.nix ]).config.system.build.buildMachine;
+        defaultText = lib.literalMD "a small NixOS system";
+        description = "System of the virtual machines.";
+      };
+    };
+
+    limits =
+      lib.mapAttrs
+        (
+          _:
+          { what, public }:
+          lib.mkOption {
+            type = lib.types.nullOr lib.types.ints.unsigned;
+            default = null;
+            description = "${what} Administrators have no limits. 0 means no limit, which is the default${
+              lib.optionalString (public != 0) " unless signUpRole is `builder`: then it is ${toString public}"
+            }.";
+          }
+        )
+        {
+          minutes = {
+            what = "Minutes of builds that each account has in 24 hours. An administrator can change it for single accounts.";
+            public = 120;
+          };
+          allMinutes = {
+            what = "Minutes of builds that all accounts together have in 24 hours. It limits what a cloud provider can cost.";
+            public = 0;
+          };
+          jobMinutes = {
+            what = "Minutes until a job is stopped.";
+            public = 60;
+          };
+          jobs = {
+            what = "Jobs of an account that run at the same time.";
+            public = 1;
+          };
+          waiting = {
+            what = "Jobs of an account that wait or run.";
+            public = 5;
+          };
+          storage = {
+            what = "MiB of images that each account can keep.";
+            public = 10240;
+          };
+          keepDays = {
+            what = "Days until images are deleted, also those of administrators.";
+            public = 7;
+          };
+        };
+
     jobs = lib.mkOption {
       type = lib.types.ints.positive;
       default = 2;
@@ -157,6 +301,14 @@ in
       {
         assertion = cfg.signUp -> cfg.mail.server != null || cfg.clients.github != null;
         message = "services.nixplore.signUp needs services.nixplore.mail.server or services.nixplore.clients.github.";
+      }
+      {
+        assertion = cfg.signUp && cfg.signUpRole == "builder" -> cfg.builds.on != "here";
+        message = ''services.nixplore.signUpRole = "builder" lets everybody on the internet run programs, which could read the accounts and keys of nixplore on this machine. Set services.nixplore.builds.on to "vm", "hetzner" or "digitalocean", so that each job gets a machine of its own.'';
+      }
+      {
+        assertion = atProvider -> cfg.builds.tokenFile != null;
+        message = "services.nixplore.builds.on = \"${cfg.builds.on}\" needs services.nixplore.builds.tokenFile.";
       }
     ];
 
@@ -212,13 +364,39 @@ in
               "--admin"
               cfg.admin.name
             ]
-            ++ lib.optional cfg.signUp "--sign-up"
+            ++ lib.optionals cfg.signUp [
+              "--sign-up"
+              "--sign-up-role"
+              cfg.signUpRole
+            ]
             ++ lib.optionals (cfg.mail.server != null) [
               "--mail-server"
               cfg.mail.server
               "--mail-from"
               cfg.mail.from
             ]
+            ++ [
+              "--build-on"
+              cfg.builds.on
+            ]
+            ++ lib.optionals (cfg.builds.on == "vm") [
+              "--build-socket"
+              socket
+            ]
+            ++ lib.optionals (atProvider && cfg.builds.size != null) [
+              "--build-size"
+              cfg.builds.size
+            ]
+            ++ lib.optionals (atProvider && cfg.builds.location != null) [
+              "--build-location"
+              cfg.builds.location
+            ]
+            ++ lib.concatLists (
+              lib.mapAttrsToList (option: value: [
+                "--${option}"
+                value
+              ]) limits
+            )
             ++ lib.concatLists (
               lib.mapAttrsToList (name: c: [
                 "--${name}-client-id"
@@ -268,6 +446,96 @@ in
           "@system-service"
           "~@privileged"
         ];
+        UMask = "0077";
+      };
+    };
+
+    # A connection to this socket starts a virtual machine for one job. It runs
+    # apart from nixplore: a program that breaks out of the machine finds an
+    # account without any files, and no way into the network of this server.
+    systemd.sockets.nixplore-build = lib.mkIf (cfg.builds.on == "vm") {
+      description = "Virtual machines for builds";
+      wantedBy = [ "sockets.target" ];
+      before = [ "nixplore.service" ];
+      socketConfig = {
+        ListenStream = socket;
+        SocketUser = "nixplore";
+        SocketMode = "0600";
+        Accept = true;
+        MaxConnections = cfg.jobs + 1;
+      };
+    };
+
+    systemd.services."nixplore-build@" = lib.mkIf (cfg.builds.on == "vm") {
+      description = "Virtual machine for a build";
+      path = [ pkgs.qemu_kvm ];
+      environment.TMPDIR = "/var/tmp";
+      serviceConfig = {
+        ExecStart = utils.escapeSystemdExecArgs [
+          (lib.getExe cfg.package)
+          "build-machine"
+          "--image"
+          cfg.builds.image
+          "--memory"
+          cfg.builds.memory
+          "--cores"
+          cfg.builds.cores
+          "--disk"
+          cfg.builds.disk
+        ];
+        StandardInput = "socket";
+        StandardOutput = "socket";
+        StandardError = "journal";
+        DynamicUser = true;
+        SupplementaryGroups = [ "kvm" ];
+        CPUQuota = "${toString (cfg.builds.cores * 100)}%";
+        MemoryMax = "${toString (cfg.builds.memory + 1024)}M";
+        TasksMax = 256;
+
+        IPAddressDeny = [
+          "localhost"
+          "link-local"
+          "multicast"
+          "0.0.0.0/8"
+          "10.0.0.0/8"
+          "100.64.0.0/10"
+          "172.16.0.0/12"
+          "192.168.0.0/16"
+          "fc00::/7"
+        ];
+        # The other addresses of this server are reached over it as well. The
+        # program refuses to start a machine when these settings have no effect.
+        RestrictNetworkInterfaces = "~lo";
+
+        CapabilityBoundingSet = "";
+        DeviceAllow = [ "/dev/kvm rw" ];
+        DevicePolicy = "closed";
+        InaccessiblePaths = [
+          "-/nix/var/nix/daemon-socket"
+          "-${home}"
+        ];
+        LockPersonality = true;
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        ProtectClock = true;
+        ProtectControlGroups = true;
+        ProtectHome = true;
+        ProtectHostname = true;
+        ProtectKernelLogs = true;
+        ProtectKernelModules = true;
+        ProtectKernelTunables = true;
+        ProtectProc = "invisible";
+        ProtectSystem = "strict";
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_INET6"
+          "AF_UNIX"
+          "AF_NETLINK"
+        ];
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
+        SystemCallArchitectures = "native";
         UMask = "0077";
       };
     };

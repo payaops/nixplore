@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"net/http/httptest"
 	"os"
@@ -12,12 +13,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"nixplore/internal/app"
 	"nixplore/internal/catalog/catalogtest"
 	"nixplore/internal/hosting"
+	"nixplore/internal/jobs"
+	"nixplore/internal/runner"
 	"nixplore/internal/server"
 	"nixplore/internal/store"
 )
@@ -237,6 +241,30 @@ func TestServer(t *testing.T) {
 	s.run("unit", "add", "tools", "devshell", "default").is(0)
 	s.run("share", "tools", "public").is(0).has(web.URL + "/kim/tools").hasNot("not running")
 	s.run("show", "tools").is(0).has("devshell/default")
+
+	// Follow a job and changes, on the server.
+	hold := make(chan struct{})
+	j, err := a.Jobs.Start(ctx, jobs.Spec{User: u.ID, Kind: "test", Title: "A test", Steps: []store.Step{{ID: "a", Title: "Step A"}}}, func(ctx context.Context, r *jobs.Run) (any, error) {
+		return "All good.", r.Do(ctx, "a", func(log func(string)) (string, error) {
+			log("one")
+			<-hold
+			log("two")
+			return "", nil
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(300*time.Millisecond, func() { close(hold) })
+	s.run("job", "follow", fmt.Sprint(j.ID)).is(0).has("one", "two", "Step A")
+	s.run("job", "follow", "x").is(exitInvalid).has("nixplore job list")
+	time.AfterFunc(500*time.Millisecond, func() {
+		a.Call(app.WithActor(ctx, app.Actor{User: u, Scope: store.WriteScope}), "edit_flake", []byte(`{"flake":"tools","changes":[{"do":"add_packages","unit":"devshell/default","names":["jq"]}]}`))
+	})
+	s.run("watch", "tools", "--wait", "3").is(0).has("Following kim/tools", "jq")
+	s.run("watch", "--json").is(0).has(`"seen": "`, `"jobs": [`)
+	s.run("watch", "nope").is(exitNotFound)
+
 	s.run("logout").is(0)
 	s.run("logout").is(exitNotFound)
 	s.in("wrong password\n", "login", web.URL, "--user", "kim").is(exitNotAllowed).has("wrong")
@@ -252,6 +280,12 @@ func TestServeOptions(t *testing.T) {
 	}
 	for _, x := range []struct{ args, want string }{
 		{"--sign-up --accounts", "--sign-up needs"},
+		{"--sign-up-role builder", "needs --sign-up"},
+		{"--sign-up-role admin", "member or builder"},
+		{"--accounts --sign-up --sign-up-role builder --github-client-id x --github-client-secret-file " + file, "each job needs a machine of its own"},
+		{"--build-on moon", "here, vm, hetzner or digitalocean"},
+		{"--build-on hetzner", "needs --build-token-file"},
+		{"--build-size cx33", "need --build-on"},
 		{"--github-client-id x", "belong together"},
 		{"--accounts --mail-server smtp://localhost --mail-from a@example.org", "needs --url"},
 		{"--accounts --mail-server smtp://localhost --url https://x.example", "needs --mail-from"},
@@ -261,10 +295,22 @@ func TestServeOptions(t *testing.T) {
 	} {
 		s.run(append([]string{"serve", "--no-open", "--no-sync"}, strings.Fields(x.args)...)...).is(exitInvalid).has(x.want)
 	}
-	o := serveOptions{accounts: true, signUp: true, mailServer: "smtp://me@mail.example.org", mailFrom: "a@example.org", mailPasswordFile: file,
+	o := serveOptions{accounts: true, signUp: true, signUpRole: "builder", builds: buildOptions{on: "hetzner", tokenFile: file, limits: app.Limits{Minutes: 30, AllMinutes: 600, JobMinutes: 0, Jobs: -1, Waiting: -1, StorageMiB: -1, KeepDays: -1}}, mailServer: "smtp://me@mail.example.org", mailFrom: "a@example.org", mailPasswordFile: file,
 		clients: map[hosting.ID]*clientOptions{hosting.GitHub: {"id", file}, hosting.GitLab: {}}}
-	cfg, err := o.config("", "https://x.example")
-	if err != nil || cfg.Mail == nil || !cfg.SignUp || len(cfg.Clients) != 1 || cfg.Clients[hosting.GitHub].Secret != "hush" {
+	dir := t.TempDir()
+	cfg, err := o.config(dir, "https://x.example")
+	if err != nil || cfg.Mail == nil || !cfg.SignUp || cfg.NewRole != store.Builder || len(cfg.Clients) != 1 || cfg.Clients[hosting.GitHub].Secret != "hush" {
+		t.Errorf("%+v %v", cfg, err)
+	}
+	if want := (app.Limits{Minutes: 30, AllMinutes: 600, Jobs: 1, Waiting: 5, StorageMiB: 10240, KeepDays: 7}); cfg.Limits != want {
+		t.Errorf("%+v", cfg.Limits)
+	}
+	b, ok := cfg.Builds.(*runner.Cloud)
+	if again, err := app.Instance(dir); !ok || b.Token != "hush" || b.Instance == "" || again != b.Instance || err != nil {
+		t.Errorf("%+v %s %v", b, again, err)
+	}
+	o = serveOptions{signUpRole: "member", builds: buildOptions{on: "here", limits: app.Limits{Minutes: -1, AllMinutes: -1, JobMinutes: 5, Jobs: -1, Waiting: -1, StorageMiB: -1, KeepDays: -1}}}
+	if cfg, err := o.config(dir, ""); err != nil || cfg.Builds != nil || cfg.Limits != (app.Limits{JobMinutes: 5}) {
 		t.Errorf("%+v %v", cfg, err)
 	}
 	s.run("account", "connections").is(0).has("github", "not connected")

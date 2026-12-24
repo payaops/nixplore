@@ -36,6 +36,7 @@ const (
 	exitConflict    = 5
 	exitRejected    = 6 // the flake has errors
 	exitUnavailable = 7
+	exitLimited     = 8
 	exitInterrupted = 130
 )
 
@@ -53,6 +54,8 @@ func exitCode(p *app.Problem) int {
 		return exitRejected
 	case app.Unavailable:
 		return exitUnavailable
+	case app.Limited:
+		return exitLimited
 	}
 	return exitFailed
 }
@@ -70,6 +73,7 @@ type cli struct {
 	style    style
 
 	json, yes, detach, noInput, verbose bool
+	looking                             bool // at a job that somebody else started
 	server, serverToken, dir            string
 
 	backend backend
@@ -182,6 +186,7 @@ func (c *cli) root() *cobra.Command {
 	}
 	c.shortcuts(root)
 	c.extras(root)
+	c.followJob(root)
 	root.SetHelpCommandGroupID("Server")
 	root.SetUsageTemplate(usage)
 	return root
@@ -211,6 +216,7 @@ var groupTitles = map[string]string{
 	"release": "Save the code and lock file as a release", "deploy": "Put configurations to use", "link": "Install with one command, also private flakes",
 	"mirror": "Push releases to other git servers", "job": "Follow and stop jobs", "wizard": "Answer questions, get a configuration",
 	"account": "Your account", "token": "Access tokens for scripts and agents", "user": "Accounts on a server", "index": "Update the search index",
+	"cloud": "Servers with your configurations in your account at a cloud provider", "results": "Images that were built",
 	"unit": "Add and remove units", "file": "Add and remove files",
 }
 
@@ -301,6 +307,9 @@ func (c *cli) run(ctx context.Context, o *app.Op, in map[string]any) error {
 		if !slices.Contains([]string{"y", "yes"}, strings.ToLower(answer)) {
 			return errors.New("nothing was changed")
 		}
+	}
+	if o.Name == "watch_changes" && !c.json {
+		return c.watch(ctx, o, in)
 	}
 	out, err := c.call(ctx, o, in)
 	if err != nil {

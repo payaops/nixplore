@@ -68,16 +68,23 @@ func CheckPublic(ctx context.Context, address string) error {
 	if err != nil {
 		return err
 	}
-	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", u.Hostname())
-	if err != nil {
-		return model.Invalid("%s cannot be found", u.Hostname())
+	_, err = PublicIP(ctx, u.Hostname())
+	return err
+}
+
+// PublicIP looks a name up and refuses it when one of its addresses is inside
+// of the network of the server.
+func PublicIP(ctx context.Context, host string) (netip.Addr, error) {
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil || len(ips) == 0 {
+		return netip.Addr{}, model.Invalid("%s cannot be found", host)
 	}
 	for _, ip := range ips {
 		if ip = ip.Unmap(); !ip.IsGlobalUnicast() || ip.IsPrivate() || shared.Contains(ip) {
-			return model.Invalid("%s is inside of the network of this server", u.Hostname())
+			return netip.Addr{}, model.Invalid("%s is inside of the network of this server", host)
 		}
 	}
-	return nil
+	return ips[0].Unmap(), nil
 }
 
 var shared = netip.MustParsePrefix("100.64.0.0/10")

@@ -14,6 +14,7 @@
 <ol>
 <li><b>Make something.</b> <a href="/new">Pick a wizard</a>, for example for a desktop, a server with a web application or a development shell. It creates a <em>flake</em> with a <em>unit</em> in it.</li>
 <li><b>Change it.</b> On the page of the unit you add packages, options and files. The code on the right changes with every step. For what options cannot express, add your own Nix modules: <em>New file</em> on the page <em>Code</em> of the flake opens an editor.</li>
+<li><b>Watch it change.</b> When an agent, a command or another window changes the flake, open pages show it by themselves. While you are typing, they show a message instead.</li>
 <li><b>Check it.</b> nixplore finds mistakes as you go. Validate, build and verify look deeper, up to starting the system in a virtual machine.</li>
 <li><b>Release it.</b> A release is the Nix code together with a lock file that pins every input. It never changes, so you can always go back to it.</li>
 <li><b>Use it.</b> Try it in a virtual machine, install it over SSH, with one command on the machine or from a USB stick, or download it.</li>
@@ -35,10 +36,11 @@
 <tr><td><b>Validate</b></td><td>Generates the code, locks the inputs and evaluates every unit with Nix.</td><td>Conflicts between modules, failed assertions</td></tr>
 <tr><td><b>Build</b></td><td>Builds the units, or downloads them from the binary cache.</td><td>Packages that do not build, configuration files with errors</td></tr>
 <tr><td><b>Verify</b></td><td>Uses the result: starts systems in a virtual machine, opens shells, builds packages twice.</td><td>Services that do not start, builds that differ each time</td></tr></table>
+{{if .Data.Apart}}<p>Validate, Build and Verify run on {{.Data.Apart}} for each job, which is deleted afterwards. How much you can build in a day is in <a href="/settings#limits">the settings</a>.</p>{{end}}
 <h1 id="deploy">Installing</h1>
 <p>The page <em>Deploy</em> of a flake lists the ways for each unit. nixplore can connect to a machine over SSH, or you run one command on the machine:</p>
 {{template "cmd" (print "curl -fsSL " .Data.Base "/install/nixos/NAME | sh")}}
-<p>The script installs Nix if it is missing, shows what it is going to do and asks before it changes anything. For private flakes, create an install link, it works for one machine and expires. When a machine cannot be reached after a deployment over SSH, it goes back to its old configuration by itself.</p>
+<p>The script installs Nix if it is missing, shows what it is going to do and asks before it changes anything. For private flakes, create an install link, it works for one machine and expires. When a machine cannot be reached after a deployment over SSH, it goes back to its old configuration by itself. nixplore can also rent a new server in your account at Hetzner Cloud or DigitalOcean, and tells you the price first.</p>
 <h1 id="share">Sharing</h1>
 <p>A flake is private until you publish it or share its secret link. Others then read it here, copy it, clone it with git and use its address as an input. They see the latest release, never unfinished changes. A mirror on GitHub, GitLab, Codeberg or any other git server can follow your releases. {{if .Me}}<a href="/settings#connections">Connect your account</a>{{else}}Connect your account{{end}} there, and nixplore creates the repository for you.</p>
 <h1 id="agents">Agents and command line</h1>

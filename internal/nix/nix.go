@@ -25,6 +25,9 @@ var ErrMissing = errors.New("Nix is not installed on this machine")
 // Nix is an installation of Nix. The zero value has none.
 type Nix struct {
 	Bin string
+	// Exec runs the commands somewhere else, on a machine that has the same
+	// folders. Without it they run here.
+	Exec func(ctx context.Context, bin string, args []string, c Command) ([]byte, error)
 }
 
 // Find looks for Nix in PATH and in the usual places.
@@ -62,6 +65,7 @@ type Command struct {
 	Env   []string // added to the environment
 	Stdin io.Reader
 	Log   func(line string) // receives what the command prints to stderr
+	Out   io.Writer         // receives the standard output, nothing is returned then
 	All   bool              // the log gets the standard output as well, nothing is returned
 }
 
@@ -85,6 +89,9 @@ func (n *Nix) Run(ctx context.Context, c Command) ([]byte, error) {
 	case len(args) > 0 && !strings.HasPrefix(args[0], "-"):
 		args = append(append([]string{}, flags...), args...)
 	}
+	if n.Exec != nil {
+		return n.Exec(ctx, bin, args, c)
+	}
 	return Exec(ctx, bin, args, c)
 }
 
@@ -99,6 +106,9 @@ func Exec(ctx context.Context, bin string, args []string, c Command) ([]byte, er
 	cmd.WaitDelay = 10 * time.Second
 	var out bytes.Buffer
 	cmd.Stdout = &out
+	if c.Out != nil {
+		cmd.Stdout = c.Out
+	}
 	log := &lines{each: c.Log}
 	cmd.Stderr = log
 	if c.All {

@@ -28,6 +28,7 @@ type Plan struct {
 	Flake   string     `json:"flake"`
 	Release string     `json:"release" jsonschema:"what is deployed, draft means the current state"`
 	Unit    string     `json:"unit"`
+	System  string     `json:"system" jsonschema:"platform, such as x86_64-linux"`
 	Notes   []string   `json:"notes,omitempty" jsonschema:"what to know or fix before"`
 	Ways    []Way      `json:"ways"`
 	Disks   []PlanDisk `json:"disks,omitempty" jsonschema:"disks of the layout, for the parameter disks of the deploy operation"`
@@ -140,7 +141,7 @@ func (a *App) PlanDeployment(ctx context.Context, in PlanRequest) (*Plan, error)
 			p.Disks = append(p.Disks, PlanDisk{gen.DiskName(u.Disk, i), d})
 		}
 	}
-	w := ways{a: a, ctx: ctx, f: f, doc: doc, u: u, ref: ref, base: base, mine: mine, canBuild: ActorFrom(ctx).Allowed(store.BuildScope) && mine && a.Nix.Available()}
+	w := ways{a: a, ctx: ctx, f: f, doc: doc, u: u, ref: ref, base: base, mine: mine, canBuild: ActorFrom(ctx).Allowed(store.BuildScope) && mine && a.canNix()}
 	p.Ways = w.list()
 	return p, nil
 }
@@ -231,6 +232,7 @@ func (w *ways) list() []Way {
 		}
 		w.add(live)
 		w.add(erase)
+		w.cloud()
 		w.images()
 		w.upgrade()
 	case model.Home:
@@ -314,6 +316,18 @@ func (w *ways) vm() {
 		{"Builds the system and starts it in a window. It uses the users and passwords of the configuration.", "nix run " + shellWord(w.ref+"#nixosConfigurations."+quoteAttr(w.u.Name)+".config.system.build.vm")}}}
 	if ActorFrom(w.ctx).Local && gen.System(w.doc, w.u) == w.a.Nix.System(w.ctx) {
 		x.Method = InVM
+	}
+	w.add(x)
+}
+
+// cloud creates a server in the account of the person at a provider.
+func (w *ways) cloud() {
+	x := Way{ID: "cloud", Title: "A new server in your cloud account", When: "You have an account at Hetzner Cloud or DigitalOcean. A server is rented there, and the configuration is installed on it.", Steps: []PlanStep{
+		{"Connect your account at the provider once, with a token from there.", "nixplore cloud connect hetzner --token @token.txt"},
+		{"Look at the sizes and prices.", "nixplore cloud sizes hetzner"},
+		{"Create the server. It says what it costs and asks before it rents anything.", "nixplore cloud create " + w.f.Doc.Name + " " + w.u.Ref() + " --provider hetzner"}}}
+	if p := Describe(w.a.rentable(w.ctx, w.doc, w.u)); p != nil {
+		x.Blocked = Sentence(p.Message) + "."
 	}
 	w.add(x)
 }

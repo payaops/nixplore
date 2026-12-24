@@ -21,6 +21,8 @@ func (s *Server) deployRoutes(m *http.ServeMux) {
 	s.on(m, "GET "+d+"/{kind}/{name}", s.deployPage)
 	s.on(m, "POST "+d+"/{kind}/{name}", s.deploy)
 	s.on(m, "POST "+d+"/{kind}/{name}/look", s.deployLook)
+	s.on(m, "POST "+d+"/{kind}/{name}/sizes", s.deploySizes)
+	s.on(m, "POST "+d+"/{kind}/{name}/server", s.deployServer)
 	s.on(m, "POST "+d+"/{kind}/{name}/link", s.deployLink)
 	s.on(m, "POST "+d+"/{kind}/{name}/revoke", s.deployRevoke)
 	s.on(m, "GET "+d+"/{kind}/{name}/links", s.deployLinks)
@@ -84,7 +86,7 @@ func (s *Server) deployPage(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	d := data{"P": p, "At": f.Base + "/deploy/" + p.Unit, "Release": release, "Images": known.Images, "Open": r.FormValue("way"), "Kind": model.Kind(r.PathValue("kind"))}
+	d := data{"P": p, "At": f.Base + "/deploy/" + p.Unit, "Release": release, "Images": known.Images, "Open": r.FormValue("way"), "Kind": model.Kind(r.PathValue("kind")), "Apart": s.app.Builds != nil}
 	var tags []string
 	for i := f.Releases; i > 0; i-- {
 		tags = append(tags, fmt.Sprintf("v%d", i))
@@ -92,6 +94,13 @@ func (s *Server) deployPage(w http.ResponseWriter, r *http.Request) error {
 	d["Tags"] = tags
 	if len(p.Ways) == 1 {
 		d["Open"] = p.Ways[0].ID
+	}
+	if f.Editable && d["Kind"] == model.NixOS && app.ActorFrom(r.Context()).Allowed(store.WriteScope) {
+		l, err := run[*app.CloudList](s, r, "list_clouds", data{})
+		if err != nil {
+			return err
+		}
+		d["Clouds"] = slices.DeleteFunc(l.Clouds, func(c app.Cloud) bool { return !c.Connected })
 	}
 	if f.Editable && r.PathValue("kind") != string(model.Module) {
 		if d["Links"], err = s.links(r); err != nil {
@@ -122,6 +131,37 @@ func (s *Server) deploy(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	j, err := run[*app.JobView](s, r, "deploy", in)
+	if err != nil {
+		return err
+	}
+	return leave(w, r, fmt.Sprintf("/jobs/%d", j.ID))
+}
+
+// deploySizes shows what a provider offers for a system.
+func (s *Server) deploySizes(w http.ResponseWriter, r *http.Request) error {
+	p, err := run[*app.Plan](s, r, "plan_deployment", app.PlanRequest{Flake: ref(r), Unit: unitRef(r), Release: "draft"})
+	if err != nil {
+		return err
+	}
+	l, err := run[*app.SizeList](s, r, "list_server_sizes", data{"provider": r.FormValue("provider"), "system": p.System})
+	if err != nil {
+		return err
+	}
+	s.piece(w, l, "deploy-sizes")
+	return nil
+}
+
+// deployServer rents a server. The box next to the price is the confirmation.
+func (s *Server) deployServer(w http.ResponseWriter, r *http.Request) error {
+	size, location, _ := strings.Cut(r.FormValue("size"), " ")
+	if size == "" || r.FormValue("provider") != r.FormValue("sizes_of") {
+		return &app.Problem{Code: app.Invalid, Message: "show the sizes and prices of the provider and choose one first"}
+	}
+	in := data{"flake": ref(r), "unit": unitRef(r), "provider": r.FormValue("provider"), "size": size, "location": location}
+	if r.FormValue("pay") != "" {
+		in["confirm"] = size
+	}
+	j, err := run[*app.JobView](s, r, "create_server", in)
 	if err != nil {
 		return err
 	}

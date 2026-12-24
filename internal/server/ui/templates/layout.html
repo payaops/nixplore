@@ -44,11 +44,11 @@
   {{else}}<a class="btn" href="/login">Log in</a>{{end}}
 </header>
 <div id="flash" aria-live="polite">{{range .Flash}}{{template "flash" .}}{{end}}</div>
-<main id="main" class="{{if .Wide}}wide{{else if .Narrow}}narrow{{end}}">{{template "main" .}}</main>
+<main id="main" class="{{if .Wide}}wide{{else if .Narrow}}narrow{{end}}">{{with .Live}}{{template "live" .}}{{end}}{{template "main" .}}</main>
 <footer class="footer">
   <a href="/help">Help</a><a href="/help#agents">Agents and command line</a><a href="/help#api">API</a><a href="/install.sh" hx-boost="false">Install script</a>
 </footer>
 <template id="chip"><span class="chip"><span></span><input type="hidden"><button type="button" aria-label="Remove">{{icon "x"}}</button></span></template>
-<template id="offline"><div class="flash error" role="alert">{{icon "alert"}}<p class="grow">The server cannot be reached. Is nixplore still running?</p><button type="button" class="btn quiet icon-only sm" data-close aria-label="Close">{{icon "x"}}</button></div></template>
+<template id="offline"><div class="flash error" role="alert" data-offline>{{icon "alert"}}<p class="grow">The server cannot be reached. Is nixplore still running?</p><button type="button" class="btn quiet icon-only sm" data-close aria-label="Close">{{icon "x"}}</button></div></template>
 </body>
 </html>{{end}}

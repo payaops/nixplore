@@ -288,7 +288,7 @@ func Run(ctx context.Context, a *app.App, cfg Config) error {
 		return err
 	}
 	s.fixed, a.URL, a.Local = fixed, s.url, local(l.Addr().String())
-	if err := a.Jobs.Recover(ctx); err != nil {
+	if err := a.Recover(ctx); err != nil {
 		return err
 	}
 	// The command line makes links with the first address and opens the second.
@@ -296,6 +296,7 @@ func Run(ctx context.Context, a *app.App, cfg Config) error {
 	if !cfg.NoSync {
 		go s.maintain(ctx)
 	}
+	go s.tidy(ctx)
 	web := &http.Server{Handler: s, ReadHeaderTimeout: 20 * time.Second, IdleTimeout: 2 * time.Minute, ErrorLog: slog.NewLogLogger(s.log.Handler(), slog.LevelDebug),
 		BaseContext: func(net.Listener) context.Context { return ctx }}
 	done := make(chan error, 1)
@@ -312,6 +313,23 @@ func Run(ctx context.Context, a *app.App, cfg Config) error {
 	defer cancel()
 	web.Shutdown(limited)
 	return nil
+}
+
+// tidy deletes old images, and machines that a build left behind when nixplore
+// was stopped. Those cost money, so the first round is right at the start.
+func (s *Server) tidy(ctx context.Context) {
+	for {
+		limited, cancel := context.WithTimeout(ctx, 4*time.Minute)
+		if err := s.app.Maintain(limited); err != nil && ctx.Err() == nil {
+			s.log.Warn("not everything that is left over could be deleted", "error", err)
+		}
+		cancel()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(5 * time.Minute):
+		}
+	}
 }
 
 // maintain keeps the search index fresh.
@@ -368,6 +386,8 @@ func statusOf(p *app.Problem) int {
 		return http.StatusConflict
 	case app.Rejected, app.Failed:
 		return http.StatusUnprocessableEntity
+	case app.Limited:
+		return http.StatusTooManyRequests
 	case app.Unavailable:
 		return http.StatusServiceUnavailable
 	}

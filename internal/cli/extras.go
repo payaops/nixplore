@@ -29,6 +29,7 @@ import (
 // extras adds the commands that are not operations.
 func (c *cli) extras(root *cobra.Command) {
 	const group = "Server"
+	c.buildMachine(root)
 
 	var cfg server.Config
 	var opts serveOptions
@@ -38,7 +39,10 @@ func (c *cli) extras(root *cobra.Command) {
 			"network reach your published flakes and the install links, but nothing else.\n\n" +
 			"With --accounts people log in with a name and a password. Put a web server with a certificate in front of it when it can be reached from the internet.\n\n" +
 			"--mail-server lets them log in with a link that is sent to their address, and --github-client-id with GitHub. Accounts are still created by an administrator, unless " +
-			"--sign-up lets everybody create one with the role member.\n\n" +
+			"--sign-up lets everybody create one, with the role member or the one of --sign-up-role. The role builder also runs Nix, " +
+			"and with it the code of a flake.\n\n" +
+			"--build-on gives each job a machine of its own, which disappears afterwards: a virtual machine on this computer, or a server at a cloud provider. " +
+			"--sign-up-role builder needs that, and gets limits for each account, see the options --limit-….\n\n" +
 			"With a client ID for GitHub, GitLab or Codeberg people connect their account there with one click, and nixplore creates mirrors in it. Without one they enter an " +
 			"access token instead. To get an ID, register an OAuth application there, with the callback address URL/login/SERVICE/callback, such as " +
 			"https://nix.example.org/login/github/callback. GitLab also asks for scopes: choose api and read_user.",
@@ -47,6 +51,7 @@ func (c *cli) extras(root *cobra.Command) {
   nixplore serve --listen 0.0.0.0:7474
   nixplore serve --accounts --url https://nix.example.org
   nixplore serve --accounts --url https://nix.example.org --github-client-id ID --github-client-secret-file FILE
+  nixplore serve --accounts --url https://nix.example.org --github-client-id ID --github-client-secret-file FILE --sign-up --sign-up-role builder --build-on hetzner --build-token-file FILE
   nixplore serve --accounts --url https://nix.example.org --mail-server smtp://user@mail.example.org --mail-password-file FILE --mail-from nixplore@example.org`
 	f := serve.Flags()
 	f.StringVar(&cfg.Listen, "listen", "127.0.0.1:7474", "address and port to listen on")
@@ -55,6 +60,7 @@ func (c *cli) extras(root *cobra.Command) {
 	f.StringVar(&opts.admin, "admin", "", "with --accounts: create this administrator when the account does not exist")
 	f.StringVar(&opts.passwordFile, "admin-password-file", "", "file with the password for --admin")
 	f.BoolVar(&opts.signUp, "sign-up", false, "with --accounts: everybody can create an account, by email or with GitHub")
+	f.StringVar(&opts.signUpRole, "sign-up-role", string(store.Member), "with --sign-up: role of the new accounts, member or builder")
 	f.StringVar(&opts.mailServer, "mail-server", "", "server that sends login links, such as smtp://user@mail.example.org:587 or smtps://…")
 	f.StringVar(&opts.mailPasswordFile, "mail-password-file", "", "file with the password for the user of --mail-server")
 	f.StringVar(&opts.mailFrom, "mail-from", "", "sender of the messages, such as nixplore@example.org")
@@ -65,6 +71,7 @@ func (c *cli) extras(root *cobra.Command) {
 		f.StringVar(&x.id, string(s.ID)+"-client-id", "", "client ID of the OAuth application at "+s.Apps)
 		f.StringVar(&x.secretFile, string(s.ID)+"-client-secret-file", "", "file with the client secret for --"+string(s.ID)+"-client-id")
 	}
+	opts.builds.flags(f)
 	f.IntVar(&opts.jobs, "jobs", 0, "number of builds and other jobs at the same time, 2 by default")
 	f.BoolVar(&cfg.NoSync, "no-sync", false, "do not refresh the search index every week")
 	f.BoolVar(&opts.noOpen, "no-open", false, "do not open the browser")
@@ -185,8 +192,11 @@ type serveOptions struct {
 	jobs                int
 
 	signUp                                 bool
+	signUpRole                             string
 	mailServer, mailPasswordFile, mailFrom string
 	clients                                map[hosting.ID]*clientOptions
+
+	builds buildOptions
 }
 
 type clientOptions struct{ id, secretFile string }
@@ -206,7 +216,7 @@ func secretFrom(option, file string) (string, error) {
 
 // config turns the options into the settings of the application.
 func (o *serveOptions) config(dir, url string) (app.Config, error) {
-	cfg := app.Config{Dir: dir, URL: url, Accounts: o.accounts, Parallel: o.jobs, SignUp: o.signUp, Clients: map[hosting.ID]hosting.Client{}}
+	cfg := app.Config{Dir: dir, URL: url, Accounts: o.accounts, Parallel: o.jobs, SignUp: o.signUp, NewRole: store.Role(o.signUpRole), Clients: map[hosting.ID]hosting.Client{}}
 	invalid := func(format string, args ...any) (app.Config, error) {
 		return cfg, &app.Problem{Code: app.Invalid, Message: fmt.Sprintf(format, args...)}
 	}
@@ -249,7 +259,16 @@ func (o *serveOptions) config(dir, url string) (app.Config, error) {
 	if _, github := cfg.Clients[hosting.GitHub]; o.signUp && (!o.accounts || !github && cfg.Mail == nil) {
 		return invalid("--sign-up needs --accounts, and --mail-server or --github-client-id to know who somebody is")
 	}
-	return cfg, nil
+	switch cfg.NewRole {
+	case "", store.Member:
+	case store.Builder:
+		if !o.signUp {
+			return invalid("--sign-up-role needs --sign-up")
+		}
+	default:
+		return invalid("--sign-up-role is member or builder, not %q", o.signUpRole)
+	}
+	return cfg, o.builds.config(&cfg)
 }
 
 func (c *cli) serve(ctx context.Context, cfg server.Config, o serveOptions) error {

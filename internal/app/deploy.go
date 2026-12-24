@@ -127,6 +127,9 @@ func (a *App) dial(ctx context.Context, l Login) (*deploy.Conn, *deploy.Facts, e
 			return nil, nil, err
 		}
 		h.KnownHosts = filepath.Join(a.Dir, "known_hosts")
+		if h.IP, err = a.outside(ctx, l.Host); err != nil {
+			return nil, nil, err
+		}
 	}
 	c, err := deploy.Dial(ctx, h)
 	var e *deploy.Error
@@ -374,6 +377,14 @@ func Archive(w io.Writer, folder string, tree gen.Tree, extra ...gen.File) error
 
 // buildHere decides where to build for another machine.
 func (p *pipeline) buildHere(ctx context.Context, in DeployRequest, f *deploy.Facts, u *model.Unit) (bool, error) {
+	if p.a.Builds != nil {
+		// The result is on a machine that is gone soon, and this server only
+		// passes on what it can vouch for.
+		if in.BuildOn == "here" {
+			return false, problem(Unavailable, "this server does not keep what it builds, use build_on there")
+		}
+		return false, nil
+	}
 	can := p.a.Nix.Platforms(ctx)[f.System()]
 	// Paths that were built here are not signed, only trusted people may add
 	// them to the store of the other machine.
@@ -442,7 +453,7 @@ func (a *App) deploySSH(ctx context.Context, p *pipeline, in DeployRequest) (*Jo
 		steps = append(steps, store.Step{ID: "confirm", Title: "Check the connection"})
 	}
 	title := fmt.Sprintf("Deploy %s %s to %s", u.Ref(), p.tag(), host)
-	job, err := a.start(ctx, jobs.Spec{Flake: p.f.ID, Kind: "deploy", Title: title, Steps: steps, Done: func() { conn.Close() }}, func(ctx context.Context, r *jobs.Run) (any, error) {
+	job, err := a.start(ctx, jobs.Spec{Flake: p.f.ID, Builds: true, Kind: "deploy", Title: title, Steps: steps, Done: func() { conn.Close() }}, func(ctx context.Context, r *jobs.Run) (any, error) {
 		defer p.close()
 		if detect {
 			if err := r.Do(ctx, "hardware", func(log func(string)) (string, error) {
@@ -730,7 +741,7 @@ func (a *App) deployErase(ctx context.Context, p *pipeline, in DeployRequest) (*
 	title := fmt.Sprintf("Install %s %s on %s", u.Name, p.tag(), host)
 	address, port := in.address(ctx)
 	login := ActorFrom(ctx)
-	return a.start(ctx, jobs.Spec{Flake: p.f.ID, Kind: "deploy", Title: title, Steps: steps}, func(ctx context.Context, r *jobs.Run) (any, error) {
+	return a.start(ctx, jobs.Spec{Flake: p.f.ID, Builds: true, Kind: "deploy", Title: title, Steps: steps}, func(ctx context.Context, r *jobs.Run) (any, error) {
 		defer p.close()
 		if err := p.do(ctx, r); err != nil {
 			return nil, err
@@ -826,10 +837,22 @@ func (p *pipeline) anywhere(ctx context.Context, in DeployRequest, host string, 
 	}
 	args = append(args, "--post-kexec-ssh-port", strconv.Itoa(port)) // of the installer
 	var env []string
-	if !x.Local {
+	var err error
+	if p.secrets, err = p.folder(); err != nil {
+		return "", err
+	}
+	own := x.Local && !p.rented // the person's own keys and known_hosts are used
+	if !own {
 		key, _, err := p.a.identity(x.User)
 		if err != nil {
 			return "", err
+		}
+		if p.machine != nil {
+			data, err := os.ReadFile(key)
+			key = filepath.Join(p.secrets, "key")
+			if err := errors.Join(err, os.WriteFile(key, data, 0o600)); err != nil {
+				return "", err
+			}
 		}
 		args = append(args, "-i", key)
 	}
@@ -842,20 +865,24 @@ func (p *pipeline) anywhere(ctx context.Context, in DeployRequest, host string, 
 		args = append(args, "--generate-hardware-config", "nixos-generate-config", hardware)
 	}
 	if encrypted {
-		file := filepath.Join(p.dir, ".passphrase")
+		file := filepath.Join(p.secrets, "passphrase")
 		if err := os.WriteFile(file, []byte(in.Passphrase), 0o600); err != nil {
 			return "", err
 		}
-		defer os.Remove(file)
 		args = append(args, "--disk-encryption-keys", gen.KeyFile, file)
 	}
-	if !p.a.Nix.Platforms(ctx)[gen.System(p.f.Doc, u)] || in.BuildOn == "there" {
+	if !p.nix().Platforms(ctx)[gen.System(p.f.Doc, u)] || in.BuildOn == "there" {
 		args = append(args, "--build-on", "remote")
 	}
 	limited, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	wait := patience{limit: 15 * time.Minute}
-	_, err := p.a.Nix.Run(limited, nix.Command{Args: args, Env: env, All: true, Log: func(line string) {
+	for _, d := range []string{p.dir, p.secrets} {
+		if err := p.push(ctx, d); err != nil {
+			return "", err
+		}
+	}
+	_, err = p.nix().Run(limited, nix.Command{Args: args, Env: env, All: true, Log: func(line string) {
 		log(line)
 		if err := wait.over(line, time.Now()); err != nil {
 			cancel(err)
@@ -868,6 +895,7 @@ func (p *pipeline) anywhere(ctx context.Context, in DeployRequest, host string, 
 	ctx = context.WithoutCancel(ctx)
 	var notes []string
 	if hardware != "" {
+		p.pull(ctx, hardware)
 		if data, err := os.ReadFile(hardware); err == nil {
 			if ok, err := p.a.saveHardware(ctx, p.f.ID, u.Ref(), string(data), host); err != nil {
 				log("The hardware configuration was not saved: " + err.Error())
@@ -883,7 +911,7 @@ func (p *pipeline) anywhere(ctx context.Context, in DeployRequest, host string, 
 	}
 	if u.Disk.Ephemeral {
 		// The keys were copied to the part of the system that is thrown away.
-		if at := (Login{Host: host, Port: in.Port}).knownAs(ctx); x.Local {
+		if at := (Login{Host: host, Port: in.Port}).knownAs(ctx); own {
 			log("The machine makes new SSH host keys. Forget the old ones with: ssh-keygen -R " + shellWord(at))
 		} else {
 			exec.CommandContext(ctx, "ssh-keygen", "-R", at, "-f", filepath.Join(p.a.Dir, "known_hosts")).Run()
@@ -1085,7 +1113,7 @@ func (a *App) deployHere(ctx context.Context, p *pipeline, in DeployRequest) (*J
 		steps = append(steps, store.Step{ID: "hardware", Title: "Detect the hardware"})
 	}
 	steps = append(append(steps, p.steps()...), store.Step{ID: "activate", Title: "Activate"})
-	return a.start(ctx, jobs.Spec{Flake: p.f.ID, Kind: "deploy", Title: fmt.Sprintf("Use %s %s on this machine", u.Ref(), p.tag()), Steps: steps}, func(ctx context.Context, r *jobs.Run) (any, error) {
+	return a.start(ctx, jobs.Spec{Flake: p.f.ID, Builds: true, Kind: "deploy", Title: fmt.Sprintf("Use %s %s on this machine", u.Ref(), p.tag()), Steps: steps}, func(ctx context.Context, r *jobs.Run) (any, error) {
 		defer p.close()
 		if detect {
 			if err := r.Do(ctx, "hardware", func(log func(string)) (string, error) {
@@ -1200,7 +1228,7 @@ func (a *App) deployVM(ctx context.Context, p *pipeline, in DeployRequest) (*Job
 	}
 	p.attrs[u.Ref()] = `nixosConfigurations.` + quoteAttr(u.Name) + `.config.system.build.vm`
 	steps := append(p.steps(), store.Step{ID: "run", Title: "Run the virtual machine"})
-	return a.start(ctx, jobs.Spec{Flake: p.f.ID, Kind: "vm", Title: fmt.Sprintf("Try %s %s in a virtual machine", u.Name, p.tag()), Steps: steps}, func(ctx context.Context, r *jobs.Run) (any, error) {
+	return a.start(ctx, jobs.Spec{Flake: p.f.ID, Builds: true, Kind: "vm", Title: fmt.Sprintf("Try %s %s in a virtual machine", u.Name, p.tag()), Steps: steps}, func(ctx context.Context, r *jobs.Run) (any, error) {
 		defer p.close()
 		if err := p.do(ctx, r); err != nil {
 			return nil, err

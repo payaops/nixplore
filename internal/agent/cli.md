@@ -10,10 +10,14 @@ Every operation is a command. `nixplore --help` lists them, and
   delete something need `--yes`.
 - Exit codes: 0 fine, 1 failed, 2 wrong input, 3 not found, 4 not allowed,
   5 conflict, 6 the flake has errors, 7 something is missing on this machine,
-  130 interrupted. A change of an option that ends with 6 is saved, but its
+  8 a limit is reached, 130 interrupted. A change of an option that ends with 6 is saved, but its
   value or name is wrong.
 - Commands that start a job wait for it. On a server, `--detach` returns at
-  once, and `nixplore job show ID --wait 60` follows it.
+  once, `nixplore job show ID --wait 60` waits for the end, and
+  `nixplore job follow ID` prints the output as it comes.
+- `nixplore watch FLAKE` prints edits, releases and jobs as they happen, no
+  matter who caused them. With `--json` it prints the state at once; pass its
+  `seen` as `--seen` to wait for the next change.
 - `@file` reads a value from a file and `@-` from standard input.
 - `nixplore api` lists all operations with their JSON schema, and
   `nixplore api NAME '{…}'` calls one directly.

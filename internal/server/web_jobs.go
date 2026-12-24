@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -106,11 +107,19 @@ func (s *Server) job(w http.ResponseWriter, r *http.Request) error {
 }
 
 // jobMore sends what is new since the last request: the state of the steps
-// and further output. The page polls it while the job runs.
+// and further output. The request waits for that, so output shows up right
+// away, and the page sends the next one as soon as it has the answer.
 func (s *Server) jobMore(w http.ResponseWriter, r *http.Request) error {
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	from, _ := strconv.ParseInt(r.FormValue("from"), 10, 64)
-	j, err := run[*app.JobView](s, r, "get_job", app.JobRequest{ID: id, From: from, Tail: -1})
+	in := app.JobRequest{ID: id, From: from, Seen: r.FormValue("seen"), Wait: patience, Tail: -1}
+	j, err := run[*app.JobView](s, r, "get_job", in)
+	pause := 0
+	if p := new(app.Problem); errors.As(err, &p) && p.Code == app.Limited {
+		// Too many pages wait already, so this one asks now and then.
+		in.Wait, pause = 0, 5
+		j, err = run[*app.JobView](s, r, "get_job", in)
+	}
 	if err != nil {
 		return err
 	}
@@ -129,7 +138,7 @@ func (s *Server) jobMore(w http.ResponseWriter, r *http.Request) error {
 	for _, l := range j.Log {
 		logs[l.Step] = append(logs[l.Step], l)
 	}
-	s.piece(w, data{"Job": j, "Steps": j.Job.Steps, "Logs": logs}, "job-more")
+	s.piece(w, data{"Job": j, "Pause": pause, "Steps": j.Job.Steps, "Logs": logs}, "job-more")
 	return nil
 }
 
