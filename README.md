@@ -2,8 +2,6 @@
 
 # nixplore
 
-Created in [T3 Code](https://t3.codes).
-
 nixplore makes Nix configurations and packages: in the browser, on the command
 line and with AI agents. You search packages and options, or answer the
 questions of a wizard. nixplore keeps your choices as data and writes an ordinary
