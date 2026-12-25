@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"io/fs"
 	"maps"
 	"math"
 	"os"
@@ -106,14 +107,32 @@ func (m *Manager) Recover(ctx context.Context) ([]*store.Job, error) {
 	return again, nil
 }
 
-// kept is how many jobs stay in the history.
+// kept is how many jobs stay in the history. The privacy policy says so, too.
 const kept = 1000
 
-// Prune deletes the oldest jobs with their logs.
+// Prune deletes the oldest jobs with their logs, and the logs of jobs that were
+// deleted together with their flake or account.
 func (m *Manager) Prune(ctx context.Context) error {
-	ids, err := m.store.PruneJobs(ctx, kept)
-	for _, id := range ids {
-		os.Remove(m.path(id))
+	if _, err := m.store.PruneJobs(ctx, kept); err != nil {
+		return err
+	}
+	// The files come first: a job is in the database before it has a log.
+	files, err := os.ReadDir(m.dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	ids, err := m.store.JobIDs(ctx)
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		name, isLog := strings.CutSuffix(f.Name(), ".log")
+		id, bad := strconv.ParseInt(name, 10, 64)
+		if isLog && bad == nil && !slices.Contains(ids, id) {
+			err = errors.Join(err, os.Remove(m.path(id)))
+		}
 	}
 	return err
 }

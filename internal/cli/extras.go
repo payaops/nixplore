@@ -56,6 +56,7 @@ func (c *cli) extras(root *cobra.Command) {
 	f := serve.Flags()
 	f.StringVar(&cfg.Listen, "listen", "127.0.0.1:7474", "address and port to listen on")
 	f.StringVar(&cfg.URL, "url", "", "public address, when it is different; used in links")
+	f.StringVar(&cfg.Contact, "contact", "", "with --accounts: who runs the website, for its privacy policy and terms of use; an email address, such as \"Jane Doe <jane@example.org>\", or the address of a page")
 	f.BoolVar(&opts.accounts, "accounts", false, "people log in with a name and a password")
 	f.StringVar(&opts.admin, "admin", "", "with --accounts: create this administrator when the account does not exist")
 	f.StringVar(&opts.passwordFile, "admin-password-file", "", "file with the password for --admin")

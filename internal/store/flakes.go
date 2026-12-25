@@ -154,7 +154,8 @@ func (s *Store) Tags(ctx context.Context) (map[string]int, error) {
 	return out, err
 }
 
-// keepHistory is how many versions of a flake can be restored.
+// keepHistory is how many versions of a flake can be restored. The privacy policy
+// says so, too.
 const keepHistory = 200
 
 // SaveFlake replaces the contents of a flake. rev is the version the change

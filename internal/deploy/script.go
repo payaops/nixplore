@@ -27,4 +27,11 @@ func Script(s Settings) string {
 	return r.Replace(r.Replace(script))
 }
 
+// Usage is the help of the install script.
+func Usage() string {
+	_, text, _ := strings.Cut(script, "<<'USAGE'\n")
+	text, _, _ = strings.Cut(text, "\nUSAGE\n")
+	return text
+}
+
 func quoted(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

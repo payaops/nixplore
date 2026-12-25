@@ -351,7 +351,7 @@ func TestPages(t *testing.T) {
 	begin := time.Now()
 	seen := owner.crawl(t, 6, nil, "/", "/"+me+"/all", "/"+me+"/tools", "/settings", "/jobs/1", "/nowhere-to-be-found-is-skipped"[:1])
 	t.Logf("the owner saw %d pages in %s, the slowest:\n\t%s", len(seen), time.Since(begin).Round(time.Millisecond), slowest(seen))
-	for _, x := range []string{"/new", "/packages", "/options", "/hardware", "/flakes", "/help", "/settings", "/jobs", "/" + me + "/all/code", "/" + me + "/all/checks", "/" + me + "/all/history",
+	for _, x := range []string{"/new", "/packages", "/options", "/hardware", "/flakes", "/help", "/docs/install", "/settings", "/jobs", "/" + me + "/all/code", "/" + me + "/all/checks", "/" + me + "/all/history",
 		"/" + me + "/all/settings", "/" + me + "/all/releases", "/" + me + "/all/nixos/box", "/" + me + "/all/module/base", "/" + me + "/all/deploy/nixos/box", "/" + me + "/tools/releases/1", "/wizards/devshell"} {
 		if seen[x] == nil {
 			t.Errorf("no link leads to %s", x)

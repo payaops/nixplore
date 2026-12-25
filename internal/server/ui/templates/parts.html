@@ -85,3 +85,14 @@
 
 {{/* index-note: a hint when packages and options are not indexed yet */}}
 {{define "index-note"}}{{if not .Sources}}<div class="flash warn">{{icon "database"}}<div class="grow"><p class="strong">Packages and options are being downloaded.</p><p>The search and most checks need them. The first time takes a few minutes, <a href="/jobs">the jobs</a> show how far it is.</p></div></div>{{end}}{{end}}
+
+{{/* docs: menu of the pages below /docs. The view of the page */}}
+{{define "docs"}}<nav class="sticky" aria-label="Documentation"><ul class="menu-list across">
+  <li><a href="/help">{{icon "question"}} Help</a></li>
+  <li><a href="/docs/install"{{if eq .Path "/docs/install"}} aria-current="page"{{end}}>{{icon "terminal"}} Install script</a></li>
+  {{if .Accounts}}<li><a href="/docs/privacy"{{if eq .Path "/docs/privacy"}} aria-current="page"{{end}}>{{icon "shield-lock"}} Privacy policy</a></li>
+  <li><a href="/docs/terms"{{if eq .Path "/docs/terms"}} aria-current="page"{{end}}>{{icon "law"}} Terms of use</a></li>{{end}}
+</ul></nav>{{end}}
+
+{{/* contact: who runs the website, or nil */}}
+{{define "contact"}}{{with .}}{{with .Name}}{{.}}, {{end}}<a href="{{.Link}}">{{.Text}}</a>{{else}}the administrator of this website{{end}}{{end}}

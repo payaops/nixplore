@@ -443,3 +443,42 @@ func TestStop(t *testing.T) {
 		t.Errorf("%+v", lines)
 	}
 }
+
+// Logs do not outlive the flake or the account of their job.
+func TestPrune(t *testing.T) {
+	ctx := context.Background()
+	m, s, spec := setup(t)
+	if err := m.Prune(ctx); err != nil { // nothing ran yet
+		t.Fatal(err)
+	}
+	b, err := s.CreateUser(ctx, "b", "", store.Member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs []string
+	for _, user := range []int64{spec.User, b.ID} {
+		spec.User = user
+		j, err := m.Start(ctx, spec, func(ctx context.Context, r *Run) (any, error) {
+			return nil, r.Do(ctx, "a", func(log func(string)) (string, error) { log("x"); return "", nil })
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Wait(ctx, j.ID); err != nil {
+			t.Fatal(err)
+		}
+		logs = append(logs, m.path(j.ID))
+	}
+	if err := s.DeleteUser(ctx, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Prune(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(logs[0]); err != nil {
+		t.Errorf("the log of a job that is still there: %v", err)
+	}
+	if _, err := os.Stat(logs[1]); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the log of a deleted account stays: %v", err)
+	}
+}

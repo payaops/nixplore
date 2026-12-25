@@ -112,6 +112,11 @@ func (s *Store) Jobs(ctx context.Context, user, flake int64, limit int) ([]*Job,
 	return list(ctx, s, scanJob, jobQuery+"WHERE (? = 0 OR j.user_id = ?) AND (? = 0 OR j.flake_id = ?) ORDER BY j.id DESC LIMIT ?", user, user, flake, flake, limit)
 }
 
+// JobIDs lists the numbers of all jobs.
+func (s *Store) JobIDs(ctx context.Context) ([]int64, error) {
+	return list(ctx, s, func(r scanner) (id int64, err error) { return id, r.Scan(&id) }, "SELECT id FROM jobs")
+}
+
 // ActiveJobs lists jobs that are not finished.
 func (s *Store) ActiveJobs(ctx context.Context) ([]*Job, error) {
 	return list(ctx, s, scanJob, jobQuery+"WHERE j.status IN (?, ?) ORDER BY j.id", Queued, Running)

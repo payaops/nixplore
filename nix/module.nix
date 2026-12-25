@@ -68,6 +68,17 @@ in
       description = "Address of the website for other people. It is used in links.";
     };
 
+    contact = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "Jane Doe <jane@example.org>";
+      description = ''
+        Who runs the website, for its privacy policy and its terms of use: an
+        email address, also with a name in front of it, or the address of a page.
+        Everybody can read it.
+      '';
+    };
+
     openFirewall = lib.mkEnableOption "access to the port from the network";
 
     admin = {
@@ -390,6 +401,10 @@ in
             ++ lib.optionals (cfg.url != null) [
               "--url"
               cfg.url
+            ]
+            ++ lib.optionals (cfg.contact != null) [
+              "--contact"
+              cfg.contact
             ]
             ++ lib.optionals (cfg.admin.passwordFile != null) [
               "--admin"

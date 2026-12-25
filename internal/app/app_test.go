@@ -309,7 +309,18 @@ func TestAccess(t *testing.T) {
 	call[*store.User](t, a, as, "update_account", `{"password":"another one 1","old_password":"correct horse"}`)
 	login("alice", "another one 1")
 	call[*store.User](t, a, ctx, "update_user", `{"name":"alice","password":"set by admin"}`)
+	u, err := a.Store.User(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, _, err := a.identity(u)
+	if err != nil {
+		t.Fatal(err)
+	}
 	call[Done](t, a, ctx, "delete_user", `{"name":"alice"}`)
+	if left, _ := filepath.Glob(file + "*"); len(left) != 0 {
+		t.Errorf("the SSH key of a deleted account stays: %s", left)
+	}
 	fails(t, a, visitor, "get_flake", `{"flake":"alice/x"}`, NotFound, "")
 }
 

@@ -1,0 +1,54 @@
+{{/* Everything here has to be true for the code. Change it together with what is stored and sent. */}}
+{{define "main"}}
+<div class="cols menu">
+{{template "docs" .}}
+<div class="markdown help">
+<h1>Privacy policy</h1>
+<p class="muted">Last changed on December 25, 2026</p>
+<p>This page says what the website at {{.Data.Base}} stores about you, why, and who else gets it. In short: it stores what it needs to work. There are no advertisements, no analytics and no tracking, and your data is not sold.</p>
+<h2>Who is responsible</h2>
+<p>This website is run by {{template "contact" .Data.Contact}}. Others run nixplore on their own servers. This page is not about those.</p>
+<h2>Without an account</h2>
+<p>You can search and look at public flakes without an account. The search runs on this server, and what you search for is not stored.</p>
+<p>Your IP address is needed to answer you. nixplore keeps it in memory for a short time to slow down attempts to guess passwords and links. It writes the address to its log when a login at another service fails, and with every request while the administrator looks for a mistake. The web server in front of nixplore may keep a log of its own.</p>
+<h2>With an account</h2>
+<table><tr><th>What</th><th>Why</th><th>How long</th></tr>
+<tr><td>Your name here, and your email address if there is one</td><td>To know who you are{{if .Data.Mail}}, and to send you links to log in{{end}}. The email address is not shown to others, only to administrators.</td><td>Until the account is deleted</td></tr>
+<tr><td>Your password, if you set one</td><td>To log you in. Only a hash is stored, from which the password cannot be read.</td><td>Until the account is deleted</td></tr>
+<tr><td>Accounts at other services that you log in with or connect: the name and number there, and the access token if nixplore may push to it</td><td>To log you in, and to create mirrors. Tokens are encrypted.</td><td>Until you disconnect them</td></tr>
+<tr><td>The name and email address for commits, if you enter them</td><td>They are the author of your releases. <b>Everybody who sees a release sees them.</b></td><td>In your account until you change them, in a release for as long as it exists</td></tr>
+<tr><td>Flakes, uploads and releases</td><td>They are what you make here.</td><td>Until you delete them. Of earlier versions, the latest 200 of each flake are kept.</td></tr>
+<tr><td>Images that you build</td><td>So that you can download them.</td><td>{{with .Data.Limits.KeepDays}}{{plural . "day" "days"}}{{else}}Until you delete them{{end}}</td></tr>
+<tr><td>Jobs with their output, such as checks, builds and deployments. That includes the addresses of machines you deploy to.</td><td>To show you what happened.</td><td>The latest 1000 jobs of all accounts together, and never longer than their flake</td></tr>
+<tr><td>Times of your builds</td><td>For the limits of each account.</td><td>About two days</td></tr>
+<tr><td>Install links, with the progress and the IP address of the machine that used them</td><td>To show you how the installation goes.</td><td>7 days after the link expires, or until you revoke it</td></tr>
+<tr><td>Hardware and disks of a machine that you install with a link</td><td>They become a part of your flake, because the system needs them.</td><td>As long as the flake</td></tr>
+<tr><td>Tokens for cloud providers, and the servers that you rent with them</td><td>To rent and delete servers for you. The tokens are encrypted.</td><td>Until you disconnect the provider or delete the server</td></tr>
+<tr><td>An SSH key that nixplore makes for you, and the host keys of machines you deploy to</td><td>To log in to your machines, and to notice when one is not the same any more.</td><td>The key until the account is deleted. The host keys may stay.</td></tr>
+<tr><td>Access tokens that you create: the name, the rights and when it was used last</td><td>So that programs can use your account. Only a hash of the token itself is stored.</td><td>Until you revoke them</td></tr></table>
+<p>Passwords for SSH and <code>sudo</code> that you enter for a deployment are used once and not stored.</p>
+<p>The administrator of a server can technically read what is stored on it, also private flakes. Do not write passwords or keys into a flake.</p>
+<h2>Cookies</h2>
+<p>There are only cookies that the website needs to work, so it does not ask about them:</p>
+<table><tr><th>Name</th><th>What it does</th><th>How long</th></tr>
+<tr><td><code>nixplore</code></td><td>Keeps you logged in</td><td>30 days, or until you log out</td></tr>
+<tr><td><code>nixplore_flow</code></td><td>Protects a login at another service</td><td>15 minutes</td></tr>
+<tr><td><code>nixplore_flash</code></td><td>Shows a message on the next page, such as “Saved”</td><td>1 minute</td></tr></table>
+<h2>Who else gets data</h2>
+<ul>
+<li><b>Everybody</b> can see your public flakes, with your name and their releases. Whoever has the secret link of a flake can see that one. Others can copy them, and those copies stay when you delete yours.</li>
+{{with .Data.Logins}}<li><b>Services that you log in with</b> ({{.}}), when you choose one. They learn that you use this website, and are asked for your name and email addresses there.</li>{{end}}
+<li><b>Git servers</b>, such as GitHub, GitLab and Codeberg, get your releases when you set up a mirror there.</li>
+<li><b>Cloud providers</b>, such as Hetzner and DigitalOcean, when you rent a server in your account there.</li>
+{{with .Data.Apart}}<li><b>Builds</b> run on {{.}} for each job, which is deleted afterwards. The code of your flake is there while the job runs, and downloads whatever it says.</li>{{end}}
+<li><b>Images in descriptions.</b> The README of a flake can show images from other websites. Your browser loads them from there, and these websites see your IP address.</li>
+<li><b>Whoever hosts this server</b>{{if .Data.Mail}} and delivers its email{{end}}, because the data is on their machines.</li>
+</ul>
+<p>Otherwise data is only given to others when the law requires it. Some of these services may be in another country than you.</p>
+<h2>Your rights</h2>
+<p>You can see and change most of it yourself: your account in the <a href="/settings">settings</a>, flakes on their pages. You can take flakes with you as an archive or with git.</p>
+<p>To delete your account, or for a copy of what is stored about you, write to {{template "contact" .Data.Contact}}. Deleting an account deletes its flakes, releases, uploads, jobs and keys here. What was pushed to other services and servers that you rented stay there, and backups may keep a copy for a while.</p>
+<p>Depending on where you live, the law gives you more rights, for example to correct your data, to object to its use, or to complain to a data protection authority. Under the GDPR, your data is used to provide the service you asked for, and out of a legitimate interest to keep the website safe.</p>
+<h2>Changes</h2>
+<p>When this policy changes, the new version is on this page with its date. Questions go to {{template "contact" .Data.Contact}}.</p>
+</div></div>{{end}}

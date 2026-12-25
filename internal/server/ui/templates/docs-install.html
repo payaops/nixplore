@@ -1,0 +1,29 @@
+{{define "main"}}
+<div class="cols menu">
+{{template "docs" .}}
+<div class="markdown help">
+<h1>Install script</h1>
+<p>The script puts something that was made with nixplore to use on a machine: a NixOS system, a home, a Mac, another Linux distribution, a development shell or a package. It is the same script that install links and the page <em>Deploy</em> of a flake use.</p>
+<h2>Use it</h2>
+<p>The page <em>Deploy</em> of a flake has the complete command for each unit. For a public flake it looks like this:</p>
+{{template "cmd" (print "curl -fsSL " .Data.Base "/OWNER/FLAKE/install/nixos/NAME | sh")}}
+<p>For a private flake, create an install link there. It works for one machine and expires.</p>
+<p>Without a flake of this website, name one yourself, or only install Nix:</p>
+{{template "cmd" (print "curl -fsSL " .Data.Base "/install.sh | sh -s -- github:you/config nixos/laptop")}}
+{{template "cmd" (print "curl -fsSL " .Data.Base "/install.sh | sh -s -- --only-nix")}}
+<h2>What it does</h2>
+<ol>
+<li>It looks for Nix. If it is missing, it asks and then runs the official installer from <code>channels.nixos.org</code>.</li>
+<li>It downloads the flake and builds the unit, or downloads the result from a binary cache.</li>
+<li>It asks before it switches a system or a home to the configuration. In the NixOS live system it installs NixOS on the disks, and asks before it erases one.</li>
+<li>It uses <code>sudo</code>, <code>doas</code> or <code>run0</code> for the steps that need administrator rights.</li>
+</ol>
+<p>With <code>--dry-run</code> it only shows what would change; Nix is still installed for that, after a question. <code>--yes</code> skips the questions, except before disks are erased.</p>
+<p>Started from an install link, the script reports its progress to nixplore. For NixOS it also sends the hardware configuration, if the flake does not have one yet, and the names of the disks it installed on. Otherwise it reports nothing.</p>
+<h2>Options</h2>
+<pre>{{.Data.Usage}}</pre>
+<h2>Read it first</h2>
+<p>You should know what a script does before you run it. This one is made for any POSIX shell. Download it, read it, then start it:</p>
+{{template "cmd" (print "curl -fsSLO " .Data.Base "/install.sh\nless install.sh\nsh install.sh --help")}}
+<details class="box guide"><summary class="box-head">{{icon "terminal"}} Show the script</summary><div class="box-body">{{template "source" (dict "Path" "install.sh" "Content" .Data.Script)}}</div></details>
+</div></div>{{end}}

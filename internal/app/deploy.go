@@ -95,10 +95,14 @@ func sudoField(message string) *Problem {
 	return &Problem{Code: Invalid, Message: message, Fields: map[string]string{"sudo_password": "required"}}
 }
 
+func (a *App) keyFile(u *store.User) string {
+	return filepath.Join(a.Dir, "keys", strconv.FormatInt(u.ID, 10))
+}
+
 // identity returns the key nixplore uses to log in to other machines on
 // behalf of an account.
 func (a *App) identity(u *store.User) (file, public string, err error) {
-	file = filepath.Join(a.Dir, "keys", strconv.FormatInt(u.ID, 10))
+	file = a.keyFile(u)
 	if data, err := os.ReadFile(file + ".pub"); err == nil {
 		return file, strings.TrimSpace(string(data)), nil
 	}
