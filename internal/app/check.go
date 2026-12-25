@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -18,6 +19,7 @@ import (
 	"nixplore/internal/jobs"
 	"nixplore/internal/model"
 	"nixplore/internal/nix"
+	"nixplore/internal/repo"
 	"nixplore/internal/runner"
 	"nixplore/internal/store"
 	"nixplore/internal/vet"
@@ -616,10 +618,22 @@ func prefixed(prefix string, list []string) []string {
 	return out
 }
 
-// lock completes flake.lock, or updates inputs, and keeps the result.
+// lock completes flake.lock, or updates inputs, and keeps the result. An empty
+// list that is not nil updates all of them.
 func (p *pipeline) lock(ctx context.Context, log func(string), update []string) (string, error) {
-	if err := p.nix().Lock(ctx, p.dir, update, log); err != nil {
+	pins, rest, err := p.pins(ctx, update)
+	if err != nil {
 		return "", err
+	}
+	if update == nil || len(pins) > 0 {
+		if err := p.nix().Lock(ctx, p.dir, pins, log); err != nil {
+			return "", err
+		}
+	}
+	if len(rest) > 0 {
+		if err := p.nix().Update(ctx, p.dir, rest, log); err != nil {
+			return "", err
+		}
 	}
 	if err := p.pull(ctx, filepath.Join(p.dir, "flake.lock")); err != nil {
 		return "", err
@@ -651,6 +665,42 @@ func (p *pipeline) lock(ctx context.Context, log func(string), update []string) 
 		return "nothing new", nil
 	}
 	return strings.Join(changed, ", "), nil
+}
+
+// pins finds the commits for the inputs that Nix would otherwise look up at
+// GitHub, which answers only a few questions an hour. Without an update these
+// are the inputs that flake.lock does not have yet. Rest are the inputs to
+// update that Nix has to look up.
+func (p *pipeline) pins(ctx context.Context, update []string) (pins map[string]string, rest []string, err error) {
+	inputs, err := gen.Inputs(p.f.Doc)
+	if err != nil {
+		return nil, nil, err
+	}
+	locked := lockSources(p.f.Lock)
+	refs := map[string]string{}
+	for _, in := range inputs {
+		if update == nil {
+			hub, ok := repo.ParseHub(in.URL)
+			if old, have := locked[in.Name]; !ok || have && old.Same(hub) {
+				continue
+			}
+		} else if len(update) > 0 && !slices.Contains(update, in.Name) {
+			continue
+		} else {
+			rest = append(rest, in.Name)
+		}
+		refs[in.Name] = in.URL
+	}
+	for _, name := range update { // Nix explains what is wrong with a name
+		if !slices.Contains(rest, name) {
+			rest = append(rest, name)
+		}
+	}
+	if !p.nix().Available() {
+		return nil, rest, nil
+	}
+	pins = p.a.Pins.All(ctx, refs)
+	return pins, slices.DeleteFunc(rest, func(name string) bool { return pins[name] != "" }), nil
 }
 
 // hashes lets Nix calculate the unknown hashes of a package and saves them.
@@ -818,8 +868,11 @@ func (p *pipeline) evalModule(ctx context.Context, u *model.Unit, log func(strin
 	default:
 		expr = `((input "system-manager").lib.makeSystemConfig { ` + args + ` modules = [ ` + module + ` ` + set + ` { nixpkgs.hostPlatform = "x86_64-linux"; } ]; }).drvPath`
 	}
-	missing := map[model.Kind]string{model.Home: "home-manager", model.Darwin: "nix-darwin", model.SystemManager: "system-manager"}[u.Module.Target]
-	expr = `let flake = builtins.getFlake "path:` + p.dir + `"; input = name: flake.inputs.${name} or (builtins.getFlake "` + inputURL(p.f.Doc, missing) + `"); in ` + expr
+	missing := inputURL(p.f.Doc, map[model.Kind]string{model.Home: "home-manager", model.Darwin: "nix-darwin", model.SystemManager: "system-manager"}[u.Module.Target])
+	if u.Module.Target != model.NixOS {
+		missing = cmp.Or(p.a.Pins.Pin(ctx, missing), missing)
+	}
+	expr = `let flake = builtins.getFlake "path:` + p.dir + `"; input = name: flake.inputs.${name} or (builtins.getFlake "` + missing + `"); in ` + expr
 	_, err := p.nix().Run(ctx, nix.Command{Args: []string{"eval", "--impure", "--raw", "--expr", expr}, Log: log})
 	return err
 }

@@ -22,6 +22,7 @@ import (
 	"nixplore/internal/mail"
 	"nixplore/internal/model"
 	"nixplore/internal/nix"
+	"nixplore/internal/repo"
 	"nixplore/internal/runner"
 	"nixplore/internal/store"
 	"nixplore/internal/wizard"
@@ -58,6 +59,7 @@ type App struct {
 	Nix     *nix.Nix
 	Jobs    *jobs.Manager
 	Forge   *forge.Client
+	Pins    *repo.Pins
 	Hosting []*hosting.Service
 	Clouds  []cloud.Provider
 
@@ -119,8 +121,8 @@ func Open(cfg Config) (*App, error) {
 		s.Close()
 		return nil, err
 	}
-	a := &App{Config: cfg, Local: local, Store: s, Catalog: c, Nix: nix.Find(), Forge: &forge.Client{}, Hosting: hosting.Services(), Clouds: cloud.Providers()}
-	c.Nix = a.Nix.Bin
+	a := &App{Config: cfg, Local: local, Store: s, Catalog: c, Nix: nix.Find(), Forge: &forge.Client{}, Pins: &repo.Pins{}, Hosting: hosting.Services(), Clouds: cloud.Providers()}
+	c.Nix, c.Pin = a.Nix.Bin, a.Pins.Pin
 	a.Jobs = jobs.New(s, filepath.Join(cfg.Dir, "jobs"), cfg.Parallel)
 	a.Jobs.Describe = func(err error) any { return Describe(err) }
 	return a, nil

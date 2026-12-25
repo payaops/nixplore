@@ -43,6 +43,9 @@ type Catalog struct {
 	// Nix is the nix executable used to build option documentation. Sources
 	// that need it are skipped when it is empty.
 	Nix string
+	// Pin finds the commit of a flake reference without the API of GitHub. It
+	// may be nil, and the answer may be empty.
+	Pin func(ctx context.Context, ref string) string
 	// Mirror overrides https://channels.nixos.org, for tests and air-gapped use.
 	Mirror string
 

@@ -19,6 +19,7 @@ import (
 
 	"nixplore/internal/known"
 	"nixplore/internal/model"
+	"nixplore/internal/repo"
 )
 
 // Project is what a forge or registry knows about a piece of software, in
@@ -39,17 +40,32 @@ type Client struct {
 	HTTP *http.Client
 	// Base replaces the scheme and host of an address, for tests.
 	Base map[string]string
+	// GitHub is a folder with repositories to use instead of github.com, for
+	// tests.
+	GitHub string
 }
 
 var (
 	errNotFound = errors.New("not found")
 	errNoAnswer = errors.New("the server did not answer in time")
+	errLimit    = errors.New("GitHub answers no more questions for now")
 )
 
 func (c *Client) get(ctx context.Context, address string) ([]byte, error) {
+	body, _, err := c.ask(ctx, http.MethodGet, address)
+	return body, err
+}
+
+// final returns the address that an address leads to.
+func (c *Client) final(ctx context.Context, address string) (*url.URL, error) {
+	_, u, err := c.ask(ctx, http.MethodHead, address)
+	return u, err
+}
+
+func (c *Client) ask(ctx context.Context, method, address string) ([]byte, *url.URL, error) {
 	u, err := url.Parse(address)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	token := ""
 	if u.Host == "api.github.com" {
@@ -60,9 +76,9 @@ func (c *Client) get(ctx context.Context, address string) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	req, err := http.NewRequestWithContext(ctx, method, address, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	req.Header.Set("User-Agent", "nixplore")
 	if token != "" {
@@ -75,21 +91,21 @@ func (c *Client) get(ctx context.Context, address string) ([]byte, error) {
 	resp, err := client.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, fmt.Errorf("%w: %s", errNoAnswer, u.Host)
+			return nil, nil, fmt.Errorf("%w: %s", errNoAnswer, u.Host)
 		}
-		return nil, fmt.Errorf("%s does not answer: %w", u.Host, err)
+		return nil, nil, fmt.Errorf("%s does not answer: %w", u.Host, err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
-		return nil, errNotFound
+		return nil, nil, errNotFound
 	case u.Host == "api.github.com" && (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests):
-		return nil, model.Invalid("GitHub allows 60 anonymous requests an hour and they are used up. Try again later, set GITHUB_TOKEN, or fill in the form yourself")
+		return nil, nil, errLimit
 	case resp.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("%s answered %s", u.Host, resp.Status)
+		return nil, nil, fmt.Errorf("%s answered %s", u.Host, resp.Status)
 	}
-	return body, err
+	return body, resp.Request.URL, err
 }
 
 func (c *Client) json(ctx context.Context, address string, v any) error {
@@ -149,7 +165,71 @@ type repository struct {
 	date   string // of that commit
 }
 
+// github asks the API of GitHub, which knows the most. It answers only a few
+// questions an hour; after that git has to do.
 func (c *Client) github(ctx context.Context, p *Project) error {
+	src := p.Package.Source
+	err := c.githubAPI(ctx, p)
+	if !errors.Is(err, errLimit) {
+		return err
+	}
+	*p = Project{Name: p.Name, Package: &model.PackageSpec{Builder: p.Package.Builder, Source: src}}
+	return c.githubGit(ctx, p)
+}
+
+// githubGit looks at a project without the API.
+func (c *Client) githubGit(ctx context.Context, p *Project) error {
+	s := &p.Package.Source
+	r := repository{latest: s.Rev}
+	// The address of the latest release leads to its tag. It also follows
+	// renames, and does not exist when the project does not.
+	at, err := c.final(ctx, "https://github.com/"+url.PathEscape(s.Owner)+"/"+url.PathEscape(s.Repo)+"/releases/latest")
+	if err != nil {
+		return err
+	}
+	parts := strings.SplitN(strings.TrimPrefix(at.Path, "/"), "/", 5) // owner/repo/releases/tag/TAG
+	if len(parts) > 2 && parts[2] == "releases" {
+		s.Owner, s.Repo = parts[0], parts[1]
+	}
+	if r.latest == "" && len(parts) == 5 && parts[3] == "tag" {
+		r.latest = parts[4]
+	}
+	if r.latest == "" {
+		tags, err := repo.HubTags(ctx, c.GitHub, s.Owner, s.Repo)
+		if err != nil {
+			return unreadable(err)
+		}
+		slices.Sort(tags)
+		for _, t := range tags {
+			r.latest = newer(r.latest, t)
+		}
+	}
+	look, err := repo.LookAt(ctx, c.GitHub, s.Owner, s.Repo, r.latest)
+	if err != nil {
+		return unreadable(err)
+	}
+	p.about("", "", "https://github.com/"+s.Owner+"/"+s.Repo, "")
+	p.Notes = []string{"GitHub answers only a few questions an hour, and they are used up. The description and the license are missing, look for them in the project."}
+	r.files = look.Files
+	if r.latest == "" {
+		r.commit, r.date = look.Commit, look.Date.UTC().Format(time.DateOnly)
+	}
+	c.raw(ctx, s, &r)
+	return p.detect(r)
+}
+
+func unreadable(err error) error {
+	return model.Invalid("GitHub cannot be read right now. Try again later, or fill in the form yourself (%v)", err)
+}
+
+// raw reads the files of a repository on GitHub, which does not count as a
+// question to its API.
+func (c *Client) raw(ctx context.Context, s *model.Source, r *repository) {
+	base := "https://raw.githubusercontent.com/" + url.PathEscape(s.Owner) + "/" + url.PathEscape(s.Repo) + "/" + url.PathEscape(r.latest+r.commit) + "/"
+	r.read = func(file string) ([]byte, error) { return c.get(ctx, base+file) }
+}
+
+func (c *Client) githubAPI(ctx context.Context, p *Project) error {
 	s := &p.Package.Source
 	api := "https://api.github.com/repos/" + url.PathEscape(s.Owner) + "/" + url.PathEscape(s.Repo)
 	var info struct {
@@ -198,7 +278,6 @@ func (c *Client) github(ctx context.Context, p *Project) error {
 		}
 		r.commit, r.date = commits[0].SHA, commits[0].Commit.Committer.Date
 	}
-	ref := url.PathEscape(r.latest + r.commit)
 	var files []struct{ Name string }
 	if err := c.json(ctx, api+"/contents?ref="+url.QueryEscape(r.latest+r.commit), &files); err != nil {
 		return err
@@ -206,9 +285,7 @@ func (c *Client) github(ctx context.Context, p *Project) error {
 	for _, f := range files {
 		r.files = append(r.files, f.Name)
 	}
-	r.read = func(file string) ([]byte, error) {
-		return c.get(ctx, "https://raw.githubusercontent.com/"+url.PathEscape(s.Owner)+"/"+url.PathEscape(s.Repo)+"/"+ref+"/"+file)
-	}
+	c.raw(ctx, s, &r)
 	return p.detect(r)
 }
 

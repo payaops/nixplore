@@ -381,6 +381,29 @@ func sortedKeys[V any](m map[string]V) []string {
 	return keys
 }
 
+// lockSources returns the branches and tags on GitHub that the direct inputs of
+// a lock file come from.
+func lockSources(lock string) map[string]repo.Hub {
+	var doc struct {
+		Root  string
+		Nodes map[string]struct {
+			Inputs   map[string]any
+			Original struct{ Type, Owner, Repo, Ref, Rev, Dir, Host string }
+		}
+	}
+	out := map[string]repo.Hub{}
+	if json.Unmarshal([]byte(lock), &doc) != nil {
+		return out
+	}
+	for name, node := range doc.Nodes[doc.Root].Inputs {
+		id, _ := node.(string)
+		if o := doc.Nodes[id].Original; o.Type == "github" && o.Rev == "" && o.Host == "" {
+			out[name] = repo.Hub{Owner: o.Owner, Repo: o.Repo, Ref: o.Ref, Dir: o.Dir}
+		}
+	}
+	return out
+}
+
 // inputURL is the address of an input, also when the flake does not have it.
 func inputURL(f *model.Flake, name string) string {
 	for _, in := range f.Inputs {

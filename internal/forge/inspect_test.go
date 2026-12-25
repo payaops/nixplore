@@ -7,11 +7,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"nixplore/internal/gen"
 	"nixplore/internal/model"
+	"nixplore/internal/repo"
 )
 
 // answers imitates the parts of the APIs that Inspect reads.
@@ -111,6 +115,86 @@ func TestInspect(t *testing.T) {
 	}
 	if _, err := c.Inspect(context.Background(), "github.com/acme/missing"); err == nil || !strings.Contains(err.Error(), "does not exist") {
 		t.Errorf("missing project: %v", err)
+	}
+}
+
+// TestLimit packages projects after GitHub stopped answering questions.
+func TestLimit(t *testing.T) {
+	c := fake(t)
+	c.GitHub = t.TempDir()
+	busy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/repos/acme/half" { // the last answer
+			w.Write([]byte(`{"name":"half","owner":{"login":"acme"},"html_url":"https://github.com/acme/half","description":"Half","license":{"spdx_id":"MIT"}}`))
+			return
+		}
+		http.Error(w, `{"message":"API rate limit exceeded"}`, http.StatusForbidden)
+	}))
+	t.Cleanup(busy.Close)
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		to := map[string]string{
+			"/old/tool/releases/latest": "/acme/tool/releases/latest", "/acme/tool/releases/latest": "/acme/tool/releases/tag/v1.4.0",
+			"/acme/tags/releases/latest": "/acme/tags/releases", "/acme/new/releases/latest": "/acme/new/releases", "/acme/half/releases/latest": "/acme/half/releases",
+			"/acme/closed/releases/latest": "/acme/closed/releases",
+		}[r.URL.Path]
+		switch {
+		case to != "":
+			http.Redirect(w, r, to, http.StatusFound)
+		case strings.Contains(r.URL.Path, "/releases") && !strings.Contains(r.URL.Path, "missing"):
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(web.Close)
+	c.Base["api.github.com"], c.Base["github.com"] = busy.URL, web.URL
+	commit := func(name, tag string, files ...string) string {
+		t.Helper()
+		r, err := repo.Open(context.Background(), filepath.Join(c.GitHub, "acme", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var tree gen.Tree
+		for _, f := range files {
+			tree = append(tree, gen.File{Path: f, Content: tag})
+		}
+		id, err := r.Commit(context.Background(), repo.Commit{Tree: tree, Message: "x", Author: repo.Person{Name: "a", Email: "a@example.org"}, Tag: tag, When: time.Date(2026, 11, 5, 23, 0, 0, 0, time.UTC)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	commit("tool", "v1.4.0", "Cargo.toml", "Cargo.lock", "src/main.rs")
+	commit("tool", "", "go.mod")
+	commit("tags", "1.10.0", "go.mod", "go.sum")
+	commit("tags", "1.9.0", "meson.build")
+	commit("tags", "2.0.0-rc1", "meson.build")
+	id := commit("new", "", "CMakeLists.txt")
+	commit("half", "v2", "meson.build")
+	for address, want := range map[string]model.PackageSpec{
+		"github.com/old/tool": {Builder: "rust", Version: "1.4.0", Source: model.Source{Type: "github", Owner: "acme", Repo: "tool"},
+			Homepage: "https://github.com/acme/tool", MainProgram: "tl", Inputs: []string{"openssl"}, NativeInputs: []string{"pkg-config"}},
+		"github.com/acme/tags":                    {Builder: "go", Version: "1.10.0", Source: model.Source{Type: "github", Owner: "acme", Repo: "tags", Rev: "${version}"}, Homepage: "https://github.com/acme/tags"},
+		"github.com/acme/tags/releases/tag/1.9.0": {Builder: "meson", Version: "1.9.0", Source: model.Source{Type: "github", Owner: "acme", Repo: "tags", Rev: "${version}"}, Homepage: "https://github.com/acme/tags"},
+		"github.com/acme/new":                     {Builder: "cmake", Version: "0-unstable-2026-11-05", Source: model.Source{Type: "github", Owner: "acme", Repo: "new", Rev: id}, Homepage: "https://github.com/acme/new"},
+		"github.com/acme/half":                    {Builder: "meson", Version: "2", Source: model.Source{Type: "github", Owner: "acme", Repo: "half"}, Homepage: "https://github.com/acme/half"},
+	} {
+		p, err := c.Inspect(context.Background(), address)
+		if err != nil {
+			t.Errorf("%s: %v", address, err)
+			continue
+		}
+		got, _ := json.Marshal(p.Package)
+		expected, _ := json.Marshal(want)
+		if string(got) != string(expected) || p.Description != "" {
+			t.Errorf("%s: %s\n got %s\nwant %s", address, p.Description, got, expected)
+		}
+		if len(p.Notes) == 0 || !strings.Contains(p.Notes[0], "license are missing") || strings.Contains(strings.Join(p.Notes[1:], " "), "license") {
+			t.Errorf("%s: notes %q", address, p.Notes)
+		}
+	}
+	for address, want := range map[string]string{"github.com/acme/missing": "does not exist", "github.com/acme/closed": "fill in the form yourself"} {
+		if _, err := c.Inspect(context.Background(), address); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", address, err)
+		}
 	}
 }
 

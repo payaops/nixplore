@@ -77,21 +77,7 @@ type generator struct {
 
 // Generate renders the whole repository except flake.lock.
 func Generate(f *model.Flake) (Tree, error) {
-	if err := f.Validate(); err != nil {
-		return nil, err
-	}
-	g := &generator{Flake: f, files: map[string]File{}, used: map[string]bool{}, embedded: map[string]bool{}}
-	for _, u := range f.Units {
-		for _, h := range u.Homes {
-			g.embedded[h] = true
-		}
-	}
-	for _, u := range f.Units {
-		if err := g.unit(u); err != nil {
-			return nil, fmt.Errorf("%s: %w", u.Ref(), err)
-		}
-	}
-	flake, err := g.flake()
+	g, flake, err := generate(f)
 	if err != nil {
 		return nil, err
 	}
@@ -130,6 +116,35 @@ func Generate(f *model.Flake) (Tree, error) {
 	}
 	sort.Slice(tree, func(i, j int) bool { return tree[i].Path < tree[j].Path })
 	return tree, nil
+}
+
+// Inputs lists all inputs of a flake, also those that its units bring along.
+func Inputs(f *model.Flake) ([]model.Input, error) {
+	g, _, err := generate(f)
+	if err != nil {
+		return nil, err
+	}
+	return g.inputs()
+}
+
+// generate writes the files of the units and flake.nix.
+func generate(f *model.Flake) (*generator, nx.Expr, error) {
+	if err := f.Validate(); err != nil {
+		return nil, nil, err
+	}
+	g := &generator{Flake: f, files: map[string]File{}, used: map[string]bool{}, embedded: map[string]bool{}}
+	for _, u := range f.Units {
+		for _, h := range u.Homes {
+			g.embedded[h] = true
+		}
+	}
+	for _, u := range f.Units {
+		if err := g.unit(u); err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", u.Ref(), err)
+		}
+	}
+	flake, err := g.flake()
+	return g, flake, err
 }
 
 func (g *generator) add(p, content string) { g.files[p] = File{Path: p, Content: content} }

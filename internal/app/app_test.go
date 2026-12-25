@@ -32,6 +32,7 @@ func open(t *testing.T, withNix bool) (*App, context.Context) {
 	a.Catalog = catalogtest.Open(t)
 	if !withNix {
 		a.Nix = &nix.Nix{}
+		a.Pins.GitHub = t.TempDir() // nothing asks the network
 	}
 	t.Cleanup(func() { a.Jobs.Close(); a.Store.Close() })
 	x, err := a.LocalActor(context.Background())

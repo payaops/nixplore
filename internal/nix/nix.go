@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -243,15 +245,22 @@ func (n *Nix) Drv(ctx context.Context, dir, attr string, log func(string)) (stri
 	return string(out), err
 }
 
-// Lock completes flake.lock in dir, or updates the given inputs. An empty,
-// non-nil list updates all of them.
-func (n *Nix) Lock(ctx context.Context, dir string, update []string, log func(string)) error {
+// Lock completes flake.lock in dir. Pins are the commits to use for some of the
+// inputs, as flake references. The file keeps the branch or tag they come from.
+func (n *Nix) Lock(ctx context.Context, dir string, pins map[string]string, log func(string)) error {
 	args := []string{"flake", "lock", "path:" + dir}
-	if update != nil {
-		args = append([]string{"flake", "update"}, update...)
-		args = append(args, "--flake", "path:"+dir)
+	for _, name := range slices.Sorted(maps.Keys(pins)) {
+		args = append(args, "--override-input", name, pins[name])
 	}
 	_, err := n.Run(ctx, Command{Args: args, Log: log})
+	return err
+}
+
+// Update moves the given inputs in the flake.lock in dir to their newest
+// version.
+func (n *Nix) Update(ctx context.Context, dir string, inputs []string, log func(string)) error {
+	args := append([]string{"flake", "update"}, inputs...)
+	_, err := n.Run(ctx, Command{Args: append(args, "--flake", "path:"+dir), Log: log})
 	return err
 }
 
