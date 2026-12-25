@@ -280,10 +280,20 @@ func TestRecipesAreClean(t *testing.T) {
 func TestRecipesEvaluate(t *testing.T) {
 	nixtest.Require(t)
 	slots := make(chan struct{}, max(2, runtime.NumCPU()/3)) // an evaluation needs about 1 GB
-	for _, channel := range []string{"nixos-unstable", "nixos-26.11"} {
-		t.Run(channel, func(t *testing.T) {
+	// Recipes that allow non-free packages would hide that another one forgot
+	// to, so they get a flake of their own.
+	groups := map[string][]recipe{}
+	for _, r := range recipes() {
+		name := "free"
+		if f, _ := run(t, "nixos-unstable", []recipe{r}); f.AllowUnfree {
+			name = "unfree"
+		}
+		groups[name] = append(groups[name], r)
+	}
+	test := func(channel, group string) {
+		t.Run(channel+"/"+group, func(t *testing.T) {
 			t.Parallel()
-			f, results := run(t, channel, recipes())
+			f, results := run(t, channel, groups[group])
 			dir := write(t, f)
 			nixtest.Lock(t, dir)
 			for name, res := range results {
@@ -317,6 +327,10 @@ func TestRecipesEvaluate(t *testing.T) {
 				})
 			}
 		})
+	}
+	for _, channel := range []string{"nixos-unstable", "nixos-26.11"} {
+		test(channel, "free")
+		test(channel, "unfree")
 	}
 }
 
@@ -352,6 +366,10 @@ func TestWindowManagerConfigs(t *testing.T) {
 		"sway":     {"sway-unwrapped", "bin/sway", "--validate", "--config"},
 		"i3":       {"i3", "bin/i3", "-C", "-c"},
 	}
+	fonts := filepath.Join(t.TempDir(), "fonts.conf")
+	if err := os.WriteFile(fonts, []byte("<fontconfig></fontconfig>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	for wm, check := range checks {
 		t.Run(wm, func(t *testing.T) {
 			t.Parallel()
@@ -377,7 +395,8 @@ func TestWindowManagerConfigs(t *testing.T) {
 							t.Fatal(err)
 						}
 						cmd := exec.CommandContext(context.Background(), bin, append(slices.Clone(check[2:]), path)...)
-						cmd.Env = append(os.Environ(), "XDG_RUNTIME_DIR="+t.TempDir(), "WLR_BACKENDS=headless")
+						// Without a graphics card and fonts, Sway reports errors that are not about the configuration.
+						cmd.Env = append(os.Environ(), "XDG_RUNTIME_DIR="+t.TempDir(), "WLR_BACKENDS=headless", "WLR_RENDERER=pixman", "FONTCONFIG_FILE="+fonts)
 						out, err := cmd.CombinedOutput()
 						if err != nil || strings.Contains(strings.ToLower(string(out)), "error") {
 							t.Errorf("%s: %v\n%s", r.name, err, out)
