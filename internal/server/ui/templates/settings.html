@@ -10,7 +10,7 @@
   <li><a href="#tokens" hx-boost="false">{{icon "key"}} Access tokens</a></li>
   {{if .Data.Users}}<li><a href="#users" hx-boost="false">{{icon "people"}} People</a></li>{{end}}
   <li><a href="#index" hx-boost="false">{{icon "database"}} Search index</a></li>
-  <li><a href="#server" hx-boost="false">{{icon "server"}} Server</a></li>
+  {{if .Can "admin"}}<li><a href="#server" hx-boost="false">{{icon "server"}} Server</a></li>{{end}}
 </ul></nav>
 <div class="stack">
   <section class="box" id="account">
@@ -73,9 +73,9 @@
     <div class="box-head"><h2>Access tokens</h2></div>
     <div class="box-body"><p class="muted">Programs use a token instead of a password: the command line on other computers, agents, git and Nix. Give each one its own token with as few rights as possible.</p>
       <form class="inline-form" method="post" action="/settings/token"><input name="name" placeholder="What is it for?" aria-label="Name of the token" required>
-        <select name="scope" aria-label="Rights"><option value="read">Read only</option><option value="write" selected>Read and edit</option><option value="build">Edit, build and deploy</option><option value="admin">Everything</option></select>
+        <select name="scope" aria-label="Rights"><option value="read">Read only</option><option value="write" selected>Read and edit</option><option value="build">Edit, build and deploy</option><option value="admin">Whole account</option></select>
         <button class="btn primary">Create a token</button></form></div>
-    {{range .Data.Tokens}}<div class="box-row">{{icon "key" "muted"}}<div class="grow"><b>{{.Name}}</b> <span class="label">{{.Scope}}</span><div class="small muted">Created {{ago .Created}}, last used {{ago .Used}}</div></div>
+    {{range .Data.Tokens}}<div class="box-row">{{icon "key" "muted"}}<div class="grow"><b>{{.Name}}</b> <span class="label">{{if eq (print .Scope) "admin"}}whole account{{else}}{{.Scope}}{{end}}</span><div class="small muted">Created {{ago .Created}}, last used {{ago .Used}}</div></div>
       <form method="post" action="/settings/token-revoke"><input type="hidden" name="id" value="{{.ID}}"><button class="btn sm red">Revoke</button></form></div>{{end}}
   </section>
   {{if .Data.Users}}<section class="box" id="users">
@@ -87,12 +87,13 @@
   </section>{{end}}
   <section class="box" id="index">
     <div class="box-head"><h2 class="grow">Search index</h2>{{if .Can "admin"}}<form method="post" action="/settings/index"><button class="btn sm">{{icon "sync"}} Refresh now</button></form>{{end}}</div>
-    {{if .Data.Index.Sources}}<table class="data"><tr><th>Source</th><th>Release</th><th>Entries</th><th>Updated</th></tr>
-    {{range .Data.Index.Sources}}<tr><td>{{sourceTitle .ID}}</td><td>{{.Release}}</td><td>{{.Count}}</td><td>{{if .Error}}<span class="danger">{{.Error}}</span>{{else}}{{ago .Synced}}{{end}}</td></tr>{{end}}</table>
-    {{else}}<div class="box-body muted">Nothing is indexed yet. nixplore downloads the index in the background when it starts.</div>{{end}}
+    {{if not .Data.Index.Sources}}<div class="box-body muted">Nothing is indexed yet. nixplore downloads the index in the background when it starts.</div>
+    {{else if not (.Can "admin")}}<div class="box-body"><dl class="facts">{{range .Data.Index.Sources}}{{if eq .ID "packages"}}<dt>{{.Release}}</dt><dd>{{if .Synced.IsZero}}not downloaded yet{{else}}updated {{ago .Synced}}{{end}}</dd>{{end}}{{end}}</dl></div>
+    {{else}}<table class="data"><tr><th>Source</th><th>Release</th><th>Entries</th><th>Updated</th></tr>
+    {{range .Data.Index.Sources}}<tr><td>{{sourceTitle .ID}}</td><td>{{.Release}}</td><td>{{.Count}}</td><td>{{if .Error}}<span class="danger">{{.Error}}</span>{{else}}{{ago .Synced}}{{end}}</td></tr>{{end}}</table>{{end}}
   </section>
-  <section class="box" id="server">
+  {{if .Can "admin"}}<section class="box" id="server">
     <div class="box-head"><h2>Server</h2></div>
     <div class="box-body"><dl class="facts"><dt>nixplore</dt><dd>{{$me.Version}}</dd>{{with $me.BuildsOn}}<dt>Builds run on</dt><dd>{{.}} for each job</dd>{{end}}<dt>Nix</dt><dd>{{if $me.Nix}}{{$me.Nix}}{{else if $me.BuildsOn}}not needed here{{else}}<span class="attention">not installed: checks beyond the first step, builds and deployments are not possible</span>{{end}}</dd><dt>Address</dt><dd>{{.Data.Base}}</dd></dl></div>
-  </section>
+  </section>{{end}}
 </div></div>{{end}}

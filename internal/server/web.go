@@ -195,7 +195,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) error {
 			if err != nil {
 				return err
 			}
-			if !slices.ContainsFunc(users, func(u *store.User) bool { return u.IsAdmin() && u.Password != "" }) {
+			if !slices.ContainsFunc(users, canLogIn) {
 				http.Redirect(w, r, "/setup?key="+url.QueryEscape(key), http.StatusSeeOther)
 				return nil
 			}

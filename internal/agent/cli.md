@@ -42,5 +42,6 @@ nixplore deploy plan web nixos/web --json
 nixplore deploy run web nixos/web --host root@192.0.2.10 --json
 ```
 
-Without a server the command line works on the files of this account. With
-`--server URL` or `nixplore login URL` it works on a server.
+Without a server the command line works on the files of this account; start one
+on your own computer with `nixplore serve`. With `--server URL` or
+`nixplore login URL` it works on a server.

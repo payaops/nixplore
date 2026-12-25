@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -108,10 +109,21 @@ func (s *Server) checkKey(r *http.Request, given string) error {
 		return err
 	}
 	if subtle.ConstantTimeCompare([]byte(given), []byte(key)) != 1 {
-		return &app.Problem{Code: app.Forbidden, Message: "this login link is not valid any more. Get a new one with: nixplore open"}
+		p := &app.Problem{Code: app.Forbidden, Message: "this login link is not valid any more. Get a new one with: nixplore open"}
+		if s.app.Accounts {
+			p.Message = "this link is not valid any more. Log in with your account instead"
+			// Until somebody can log in, only the person who sets the server up is here.
+			if users, err := s.app.Store.Users(r.Context()); err == nil && !slices.ContainsFunc(users, canLogIn) {
+				p.Message = "this link is not valid any more. Get a new one on the server with: nixplore open"
+			}
+		}
+		return p
 	}
 	return nil
 }
+
+// canLogIn reports whether an account is an administrator with a password.
+func canLogIn(u *store.User) bool { return u.IsAdmin() && u.Password != "" }
 
 // enter starts a session.
 func (s *Server) enter(w http.ResponseWriter, r *http.Request, u *store.User) error {

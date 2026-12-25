@@ -54,7 +54,8 @@ func TestCloudForms(t *testing.T) {
 
 	b := s.browser()
 	b.post("/login", "name", "ben", "password", "another long password").is(200)
-	b.get("/settings").is(200).has("Servers in the cloud", "https://shop.example/tokens", "0 of 120 minutes", "60 minutes at most", "Each job runs on a new test machine", "Builds run on")
+	b.get("/settings").is(200).has("Servers in the cloud", "https://shop.example/tokens", "0 of 120 minutes", "60 minutes at most", "Each job runs on a new test machine").hasNot("Builds run on")
+	boss.get("/settings").is(200).has("Builds run on")
 	b.post("/new", "name", "mine", "channel", "nixos-26.11").is(200)
 	u, err := s.app.Store.User(s.ctx, "ben")
 	if err != nil {
