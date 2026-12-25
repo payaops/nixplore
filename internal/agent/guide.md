@@ -31,8 +31,8 @@ follow. Do not edit the generated files, they are overwritten.
    every mistake in about a minute, `build` and `verify` really build and test.
 6. **Release**, then **plan the deployment**. The plan lists every way to put a
    unit to use, with commands. Install links and the addresses for git and Nix
-   need a running server (`nixplore serve`) that the other machine can reach;
-   deployments over SSH and archives do not.
+   need a server that the other machine can reach; deployments over SSH and
+   archives do not.
 
 Ask the person before you deploy, before you rent a server, before you delete
 something and before you make a flake public. Creating a server in the cloud costs

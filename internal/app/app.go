@@ -177,6 +177,9 @@ func rank(s store.Scope) int {
 // Allowed reports whether an actor may use operations of a scope.
 func (x Actor) Allowed(need store.Scope) bool { return x.require(need) == nil }
 
+// Check says why an actor may not use a scope.
+func (x Actor) Check(need store.Scope) error { return x.require(need) }
+
 func (x Actor) require(need store.Scope) error {
 	if need == store.ReadScope {
 		return nil // what can be read depends on the flake

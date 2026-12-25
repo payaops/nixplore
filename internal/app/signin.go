@@ -63,7 +63,7 @@ func (t *throttle) allow(limit int, keys ...string) bool {
 }
 
 var (
-	errNoMail   = problem(Unavailable, "this server does not send messages. Its administrator can set that up, see: nixplore serve --help")
+	errNoMail   = problem(Unavailable, "this server does not send messages. Its administrator can set that up")
 	errTooMany  = problem(Forbidden, "too many messages, try again in ten minutes")
 	errBadEmail = &Problem{Code: Invalid, Message: "that is not an email address", Fields: map[string]string{"email": "not an email address"}}
 	errOldLink  = problem(Forbidden, "this link has expired or was used already, ask for a new one")

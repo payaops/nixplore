@@ -38,7 +38,7 @@ func init() {
 	register(Op{Name: "deploy", Title: "Deploy", Group: "Deployment", Use: "deploy run FLAKE [UNIT]", Scope: store.BuildScope, Destructive: true, Open: true,
 		Description: "Puts a unit to use. Methods: ssh switches another machine and installs Nix there first when it is missing; a NixOS machine that cannot be " +
 			"reached afterwards returns to its old configuration. erase replaces the whole system of another Linux machine with NixOS and deletes all of its data, " +
-			"confirm has to repeat the host. this-machine switches the machine nixplore runs on. vm starts a NixOS system in a virtual machine. " +
+			"confirm has to repeat the host. this-machine switches the computer of the person who runs nixplore on it, a website refuses it. vm starts a NixOS system in a virtual machine. " +
 			"Returns a job. See plan_deployment for what fits."}, (*App).Deploy)
 }
 

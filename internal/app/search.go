@@ -355,9 +355,17 @@ type IndexState struct {
 	Stale   bool             `json:"stale" jsonschema:"whether it is time for sync_index"`
 }
 
-// IndexStatus shows how old the search index is.
+// IndexStatus shows how old the search index is. Error messages may contain
+// details of the server, only administrators get them.
 func (a *App) IndexStatus(ctx context.Context, _ none) (IndexState, error) {
 	s, err := a.Catalog.Status(ctx)
+	if !ActorFrom(ctx).User.IsAdmin() {
+		for i := range s {
+			if s[i].Error != "" {
+				s[i].Error = "the last update failed"
+			}
+		}
+	}
 	st := IndexState{Sources: s, Stale: true}
 	for _, x := range s {
 		if x.ID == "packages" && time.Since(x.Synced) < 7*24*time.Hour {

@@ -66,7 +66,7 @@ type Me struct {
 	*store.User
 	Scope    store.Scope `json:"scope" jsonschema:"what this login may do"`
 	CanBuild bool        `json:"can_build" jsonschema:"whether Nix can be used on this machine"`
-	Nix      string      `json:"nix,omitempty" jsonschema:"version of Nix on this machine"`
+	Nix      string      `json:"nix,omitempty" jsonschema:"version of Nix on this machine, for administrators"`
 	SSHKey   string      `json:"ssh_key,omitempty" jsonschema:"public key for logins to machines over SSH; add it to ~/.ssh/authorized_keys there"`
 	BuildsOn string      `json:"builds_on,omitempty" jsonschema:"what each build runs on, when that is not this machine"`
 	Version  string      `json:"nixplore"`
@@ -78,7 +78,10 @@ func (a *App) WhoAmI(ctx context.Context, _ none) (*Me, error) {
 	if x.User == nil {
 		return nil, problem(Unauthorized, "you are not logged in")
 	}
-	m := &Me{User: x.User, Scope: x.Scope, Nix: a.Nix.Version(ctx), Version: Version}
+	m := &Me{User: x.User, Scope: x.Scope, Version: Version}
+	if x.User.IsAdmin() {
+		m.Nix = a.Nix.Version(ctx)
+	}
 	m.CanBuild = a.canNix() && x.Allowed(store.BuildScope)
 	if a.Builds != nil {
 		m.BuildsOn = a.Builds.Title()
@@ -151,7 +154,7 @@ func (a *App) ListTokens(ctx context.Context, _ none) (*TokenList, error) {
 // TokenRequest describes a token.
 type TokenRequest struct {
 	Name  string      `json:"name" jsonschema:"what it is for"`
-	Scope store.Scope `json:"scope,omitempty" jsonschema:"read: see your flakes; write (default): change them; build: also run Nix and deploy; admin: everything"`
+	Scope store.Scope `json:"scope,omitempty" jsonschema:"read: see your flakes; write (default): change them; build: also run Nix and deploy; admin: the whole account with its email address and password. No token can do more than its account"`
 }
 
 // NewToken is a fresh token.

@@ -477,7 +477,7 @@ func (c *cli) print(v any) error {
 			git += " <" + v.GitEmail + ">"
 		}
 		n := v.Nix
-		if n == "" {
+		if n == "" && v.IsAdmin() { // others are not told
 			n = "not installed"
 		}
 		c.pairs("account", v.Name, "email", v.Email, "role", string(v.Role), "scope", string(v.Scope), "commits as", git, "Nix", n, "builds run on", v.BuildsOn, "SSH key", v.SSHKey, "nixplore", v.Version)

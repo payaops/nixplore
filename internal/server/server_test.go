@@ -19,6 +19,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"nixplore/internal/app"
+	"nixplore/internal/catalog"
 	"nixplore/internal/catalog/catalogtest"
 	"nixplore/internal/nix"
 	"nixplore/internal/nixtest"
@@ -145,6 +146,32 @@ func TestAdminDocs(t *testing.T) {
 		kim.get(x).is(200).has("create_flake", "create_token").hasNot(admin...)
 		boss.get(x).is(200).has(admin...)
 	}
+}
+
+// Details about the server are only for administrators.
+func TestServerDetails(t *testing.T) {
+	s := start(t, true)
+	s.app.Catalog.Nix = ""
+	if err := s.app.Catalog.Sync(s.ctx, catalog.SyncOptions{Sources: []string{"darwin"}, Release: "unstable", Force: true}); err == nil {
+		t.Fatal("the index was refreshed without Nix")
+	}
+	s.user("kim", "")
+	kim, boss := s.browser(), s.browser()
+	kim.post("/login", "name", "kim", "password", "correct horse battery").is(200)
+	s.browser().get("/setup").is(403).has("on the server with: nixplore open")
+	if _, err := s.app.CreateUser(s.ctx, app.UserRequest{Name: "boss", Password: "correct horse battery", Role: store.Admin}); err != nil {
+		t.Fatal(err)
+	}
+	boss.post("/login", "name", "boss", "password", "correct horse battery").is(200)
+
+	s.browser().get("/api/v1/index_status").is(200).has("the last update failed").hasNot("needs nix")
+	kim.get("/api/v1/index_status").is(200).has("the last update failed").hasNot("needs nix")
+	boss.get("/api/v1/index_status").is(200).has("needs nix")
+	kim.get("/settings").is(200).has("Search index", "Whole account").hasNot(`id="server"`, "#server", "needs nix", "Refresh now")
+	boss.get("/settings").is(200).has(`id="server"`, "needs nix", "Refresh now")
+	s.browser().get("/setup").is(403).has("Log in with your account").hasNot("nixplore open")
+	s.expect(401, "log in first", "GET", "/api/v1/create_user", "", "")
+	kim.get("/api/v1/create_user").is(403).has("only administrators")
 }
 
 func TestAPI(t *testing.T) {

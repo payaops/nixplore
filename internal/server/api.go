@@ -121,6 +121,10 @@ func (s *Server) apiGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !o.ReadOnly() {
+		if err := app.ActorFrom(r.Context()).Check(o.Scope); err != nil {
+			s.fail(w, r, err)
+			return
+		}
 		w.Header().Set("Allow", "POST")
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": app.Problem{Code: app.Invalid, Message: o.Name + " changes something, use POST"}})
 		return
