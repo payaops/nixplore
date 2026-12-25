@@ -27,7 +27,10 @@ type Config struct {
 	Listen string // address, such as 127.0.0.1:7474
 	URL    string // public address; worked out from Listen when it is empty
 	NoSync bool   // do not refresh the search index
-	Log    *slog.Logger
+	// Contact is who runs the website, for the privacy policy and the terms: an
+	// email address, also with a name in front of it, or the address of a page.
+	Contact string
+	Log     *slog.Logger
 	// Ready is called as soon as the server answers, with its address for this
 	// computer and the one for others.
 	Ready func(local, public string)
@@ -45,6 +48,8 @@ type Server struct {
 	drafts drafts
 	flows  flows
 	handle http.Handler
+
+	contact *contact // nil when nobody is named
 }
 
 // New creates a server for an application.
@@ -65,6 +70,9 @@ func New(a *app.App, cfg Config) (*Server, error) {
 		if err := s.origin.AddTrustedOrigin(u.Scheme + "://" + u.Host); err != nil {
 			return nil, err
 		}
+	}
+	if s.contact, err = parseContact(cfg.Contact); err != nil {
+		return nil, err
 	}
 	s.handle = s.routes()
 	a.Web = s

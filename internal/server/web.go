@@ -114,6 +114,7 @@ func (s *Server) webRoutes(m *http.ServeMux) {
 	s.on(m, "GET /settings", s.settings)
 	s.on(m, "POST /settings/{what}", s.changeSettings)
 	s.on(m, "GET /help", s.help)
+	s.docsRoutes(m)
 	s.signinRoutes(m)
 	s.searchRoutes(m)
 	s.wizardRoutes(m)

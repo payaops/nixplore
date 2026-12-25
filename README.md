@@ -70,7 +70,8 @@ with a button instead.
 | **By hand** | Every flake has a README with the usual commands, such as `nixos-rebuild switch --flake`. |
 
 The script behind the links also works alone, for any flake: `nixplore script`
-prints it, and a running server has it at `/install.sh`.
+prints it, and a running server has it at `/install.sh` and explains it at
+`/docs/install`.
 
 ### A new server in the cloud
 
@@ -153,6 +154,12 @@ Accounts are created in the settings or with `nixplore user create NAME`. The ro
 builds, releases and deployments. That runs the code of the flake, which can read
 whatever the service can read. So give the role to people you trust, or let every
 job run on a machine of its own.
+
+The website has a privacy policy and terms of use, at `/docs/privacy` and
+`/docs/terms`. Say in `services.nixplore.contact` who runs it, for example
+`"Jane Doe <jane@example.org>"`. They only describe the program.
+Read them before you let others in: they do not know what else happens on your server,
+such as logs of the web server and backups, or what the law asks of you.
 
 ### Logging in with email, GitHub, Google and Microsoft
 
@@ -301,3 +308,10 @@ else keeps working.
 `nix develop` has all tools. `go run ./cmd/nixplore serve --data /tmp/nixplore`
 starts a server with its own data, and `go test ./...` runs the tests.
 [AGENTS.md](AGENTS.md) describes how the code is organised.
+
+## License
+
+nixplore is free software under the [MIT License](LICENSE).
+
+It is an independent project, not affiliated with or endorsed by the NixOS Foundation
+or the Nix and NixOS projects.

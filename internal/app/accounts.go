@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -360,6 +362,11 @@ func (a *App) DeleteUser(ctx context.Context, in UserRef) (Done, error) {
 	}
 	for _, f := range flakes {
 		err = errors.Join(err, a.removeRepo(ctx, f))
+	}
+	for _, file := range []string{a.keyFile(u), a.keyFile(u) + ".pub"} {
+		if e := os.Remove(file); !errors.Is(e, fs.ErrNotExist) {
+			err = errors.Join(err, e)
+		}
 	}
 	return Done{"Deleted " + u.Name}, errors.Join(err, a.cleanBlobs(ctx, 0))
 }

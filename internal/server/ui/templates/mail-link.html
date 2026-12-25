@@ -6,6 +6,7 @@
     {{if $v.Confirm}}<p class="mb">Links to log in as <b>{{$v.Account}}</b> will be sent to <b class="break">{{$v.Email}}</b>.</p><button class="btn primary block">Use this address</button>
     {{else if $v.Account}}<button class="btn primary block">{{icon "sign-in"}} Log in as {{$v.Account}}</button>
     {{else}}<div class="field"><label for="name">Name</label><input class="block" id="name" name="name" value="{{$v.Suggest}}" autocomplete="username" autocapitalize="none" required autofocus><div class="hint">Lowercase letters, digits, dashes and underscores. Others see it next to what you publish, and it cannot be changed later. Your address {{$v.Email}} is not shown.</div></div>
+    <p class="muted small mb">By creating the account you accept the <a href="/docs/terms">terms of use</a>. The <a href="/docs/privacy">privacy policy</a> says what is stored about you.</p>
     <button class="btn primary block">Create the account</button>{{end}}
   </form>
 </div>{{end}}

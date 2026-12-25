@@ -1,0 +1,41 @@
+{{define "main"}}
+<div class="cols menu">
+{{template "docs" .}}
+<div class="markdown help">
+<h1>Terms of use</h1>
+<p class="muted">Last changed on December 25, 2026</p>
+<p>These terms are about using the website at {{.Data.Base}}, with the browser, the command line, git or an agent. By creating an account or using the website you accept them. If you do not, do not use it.</p>
+<h2>Who runs it</h2>
+<p>This website is run by {{template "contact" .Data.Contact}}. The program behind it, nixplore, is free software under the MIT License, which you can also run on your own computer. These terms do not limit what that license allows.</p>
+<h2 id="affiliation">Not affiliated with Nix</h2>
+<p>nixplore is an independent project. It is not affiliated with, endorsed by or sponsored by the NixOS Foundation or the Nix, Nixpkgs and NixOS projects. The same is true for Home Manager, nix-darwin, system-manager, the packages you find here, and services such as GitHub, GitLab, Codeberg, Google, Microsoft, Hetzner and DigitalOcean. Their names and trademarks belong to their owners, and are only used to say what nixplore works with.</p>
+<p>Please do not ask these projects for help with this website.</p>
+<h2>Your account</h2>
+<ul>
+<li>You need to be old enough to accept these terms where you live, or have the permission of your parents.</li>
+<li>Keep your password, access tokens and install links to yourself. You are responsible for what happens with your account, also for what agents and programs do with your tokens.</li>
+<li>Tell the administrator when somebody else got into your account.</li>
+</ul>
+<h2>What you make</h2>
+<p>Your flakes stay yours. You allow this website to store, copy, check, build and show them as far as it needs to do what you ask for. Public flakes are shown to everybody, who can also copy and import them here. Add a license to say what else others may do with them.</p>
+<p>Only upload and publish what you have the right to. Packages and modules from nixpkgs and other projects have licenses of their own, and some are not free.</p>
+<h2>What is not allowed</h2>
+<ul>
+<li>Anything illegal, and publishing malware, secrets of others or content that harms people.</li>
+<li>Deploying to machines, or using accounts, that you have no permission for.</li>
+<li>Using builds for something else than checking, building and trying out configurations and packages, such as mining cryptocurrency, attacking or scanning others, or sending spam.</li>
+<li>Getting around limits, for example with several accounts, breaking out of the machines for builds, or disturbing the website for others.</li>
+</ul>
+<p>If you find a security problem, please report it to {{template "contact" .Data.Contact}}, and do not use it against others.</p>
+<h2>Look before you install</h2>
+<p>nixplore writes configurations for whole systems. Installing one can make a machine unusable, lock you out, or erase its disks. Checks find many mistakes, but not all. Read what you install, above all flakes of other people, and make a backup first. Nobody reviews public flakes before they appear here.</p>
+<h2>Costs</h2>
+<p>When you rent a server through nixplore, you rent it from the cloud provider, in your account there and under its terms. The provider sends the bill, and the price that nixplore shows can differ from it. Check there that servers you do not need any more are really deleted.</p>
+<h2>The service can change or stop</h2>
+<p>There is no promise that this website is always available, that it stays as it is, or that nothing gets lost. Keep your own copy of what matters to you, for example with a mirror or git. The administrator can set limits, remove content, and block or delete accounts that break these terms or endanger the website.</p>
+<p>You can stop at any time. The <a href="/docs/privacy">privacy policy</a> says how to delete your account and what happens to your data.</p>
+<h2>No warranty</h2>
+<p>The website and everything it makes are provided as they are, without a warranty of any kind. As far as the law allows, whoever runs this website and the authors of nixplore are not liable for damage from using it, such as lost data, machines that do not start, or costs at other services. This does not limit liability that the law does not allow to exclude, for example for intent and gross negligence, and it does not take away your rights as a consumer.</p>
+<h2>Changes</h2>
+<p>These terms can change. The current version is on this page with its date. If you do not agree with a change, stop using the website and have your account deleted. If one part of these terms is not valid, the others still are.</p>
+</div></div>{{end}}

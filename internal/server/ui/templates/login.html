@@ -14,7 +14,7 @@
     <div class="field"><label for="password">Password</label><input class="block" id="password" type="password" name="password" autocomplete="current-password" required></div>
     <button class="btn primary block">Log in</button>
   </form>
-  <p class="muted small center">{{if .Data.SignUp}}New here? Continue with {{.Data.SignUp}}, that creates an account.{{else}}Accounts are created by the administrator of this server.{{end}}</p>
+  <p class="muted small center">{{if .Data.SignUp}}New here? Continue with {{.Data.SignUp}}, that creates an account. By creating one you accept the <a href="/docs/terms">terms of use</a>. The <a href="/docs/privacy">privacy policy</a> says what is stored about you.{{else}}Accounts are created by the administrator of this server.{{end}}</p>
   {{else}}
   <div class="box box-body">
     <p>This server belongs to one person and has no passwords. To log in on the computer it runs on, open a terminal and enter:</p>
