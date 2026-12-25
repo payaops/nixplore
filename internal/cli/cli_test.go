@@ -295,21 +295,21 @@ func TestServeOptions(t *testing.T) {
 	} {
 		s.run(append([]string{"serve", "--no-open", "--no-sync"}, strings.Fields(x.args)...)...).is(exitInvalid).has(x.want)
 	}
-	o := serveOptions{accounts: true, signUp: true, signUpRole: "builder", builds: buildOptions{on: "hetzner", tokenFile: file, limits: app.Limits{Minutes: 30, AllMinutes: 600, JobMinutes: 0, Jobs: -1, Waiting: -1, StorageMiB: -1, KeepDays: -1}}, mailServer: "smtp://me@mail.example.org", mailFrom: "a@example.org", mailPasswordFile: file,
+	o := serveOptions{accounts: true, signUp: true, signUpRole: "builder", builds: buildOptions{on: "hetzner", tokenFile: file, limits: app.Limits{Minutes: 30, AllMinutes: 600, JobMinutes: 0, Jobs: -1, Waiting: -1, StorageMiB: -1, KeepDays: -1, Flakes: -1}}, mailServer: "smtp://me@mail.example.org", mailFrom: "a@example.org", mailPasswordFile: file,
 		clients: map[hosting.ID]*clientOptions{hosting.GitHub: {"id", file}, hosting.GitLab: {}}}
 	dir := t.TempDir()
 	cfg, err := o.config(dir, "https://x.example")
 	if err != nil || cfg.Mail == nil || !cfg.SignUp || cfg.NewRole != store.Builder || len(cfg.Clients) != 1 || cfg.Clients[hosting.GitHub].Secret != "hush" {
 		t.Errorf("%+v %v", cfg, err)
 	}
-	if want := (app.Limits{Minutes: 30, AllMinutes: 600, Jobs: 1, Waiting: 5, StorageMiB: 10240, KeepDays: 7}); cfg.Limits != want {
+	if want := (app.Limits{Minutes: 30, AllMinutes: 600, Jobs: 1, Waiting: 5, StorageMiB: 10240, KeepDays: 7, Flakes: 100}); cfg.Limits != want {
 		t.Errorf("%+v", cfg.Limits)
 	}
 	b, ok := cfg.Builds.(*runner.Cloud)
 	if again, err := app.Instance(dir); !ok || b.Token != "hush" || b.Instance == "" || again != b.Instance || err != nil {
 		t.Errorf("%+v %s %v", b, again, err)
 	}
-	o = serveOptions{signUpRole: "member", builds: buildOptions{on: "here", limits: app.Limits{Minutes: -1, AllMinutes: -1, JobMinutes: 5, Jobs: -1, Waiting: -1, StorageMiB: -1, KeepDays: -1}}}
+	o = serveOptions{signUpRole: "member", builds: buildOptions{on: "here", limits: app.Limits{Minutes: -1, AllMinutes: -1, JobMinutes: 5, Jobs: -1, Waiting: -1, StorageMiB: -1, KeepDays: -1, Flakes: -1}}}
 	if cfg, err := o.config(dir, ""); err != nil || cfg.Builds != nil || cfg.Limits != (app.Limits{JobMinutes: 5}) {
 		t.Errorf("%+v %v", cfg, err)
 	}

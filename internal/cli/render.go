@@ -439,8 +439,12 @@ func (c *cli) print(v any) error {
 		if v.KeepDays > 0 {
 			keep = fmt.Sprintf("for %d days", v.KeepDays)
 		}
+		flakes := fmt.Sprint(v.Flakes)
+		if v.MostFlakes > 0 {
+			flakes += fmt.Sprintf(" of %d", v.MostFlakes)
+		}
 		c.pairs("used in 24 hours", fmt.Sprintf("%.0f", v.Used)+of(v.Minutes, "minutes"), "each job", most, "jobs at the same time", count(v.Jobs), "jobs that wait or run", count(v.Waiting),
-			"images", fmt.Sprintf("%.0f", v.Stored)+of(v.StorageMiB, "MiB"), "images are kept", keep, "builds run on", v.On)
+			"images", fmt.Sprintf("%.0f", v.Stored)+of(v.StorageMiB, "MiB"), "images are kept", keep, "flakes", flakes, "builds run on", v.On)
 	case *app.Me:
 		git := v.GitName
 		if v.GitEmail != "" {
@@ -794,6 +798,9 @@ func (c *cli) files(v *app.FilesResult) {
 func (c *cli) job(v *app.JobView) error {
 	s := c.style
 	c.printf("%s  %s\n", s.bold(fmt.Sprintf("Job %d: %s", v.ID, v.Title)), c.status(string(v.Status)))
+	if v.Queue != nil {
+		c.printf("%s\n", v.Queue)
+	}
 	for _, st := range v.Steps {
 		c.printf("  %-10s %s  %s\n", c.status(string(st.Status)), st.Title, s.dim(st.Note))
 	}
@@ -849,6 +856,11 @@ func (c *cli) jobResult(v *app.JobView) error {
 		}
 		for _, f := range r.Files {
 			c.printf("%s  %s\n", s.bold(f.Path), s.dim(fmt.Sprintf("%.0f MiB", f.MiB)))
+		}
+		if r.Deleted {
+			c.printf("The image was deleted. Build it again to use it.\n")
+		} else if !r.Expires.IsZero() {
+			c.printf("The image is deleted on %s.\n", r.Expires.Local().Format("Jan 2, 2006 15:04"))
 		}
 	case "deploy":
 		var r app.Deployment

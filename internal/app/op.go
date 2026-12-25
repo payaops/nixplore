@@ -138,5 +138,8 @@ func (a *App) Call(ctx context.Context, name string, in json.RawMessage) (any, e
 	if o.Account && ActorFrom(ctx).User == nil {
 		return nil, problem(Unauthorized, "log in first")
 	}
+	if q, ok := ctx.Value(requestKey{}).(request); !ok || q.job == nil {
+		ctx = context.WithValue(ctx, requestKey{}, request{Op: name, In: in})
+	}
 	return o.call(ctx, a, in)
 }

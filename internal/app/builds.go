@@ -35,10 +35,11 @@ type Limits struct {
 	Waiting    int // jobs of an account that wait or run
 	StorageMiB int // of images for each account
 	KeepDays   int // until images are deleted
+	Flakes     int // of each account
 }
 
 // PublicLimits are for servers where everybody may build.
-var PublicLimits = Limits{Minutes: 120, JobMinutes: 60, Jobs: 1, Waiting: 5, StorageMiB: 10240, KeepDays: 7}
+var PublicLimits = Limits{Minutes: 120, JobMinutes: 60, Jobs: 1, Waiting: 5, StorageMiB: 10240, KeepDays: 7, Flakes: 100}
 
 // limits returns what an account may use.
 func (a *App) limits(x Actor) Limits {
@@ -91,7 +92,7 @@ func (a *App) left(ctx context.Context, x Actor, l Limits) (time.Duration, error
 func (a *App) admit(ctx context.Context, x Actor, spec *jobs.Spec) error {
 	l := a.limits(x)
 	spec.PerUser = l.Jobs
-	if l.Waiting > 0 {
+	if l.Waiting > 0 && spec.Again == nil {
 		n, err := a.Store.Unfinished(ctx, x.User.ID)
 		if err != nil {
 			return err
@@ -146,6 +147,8 @@ type Usage struct {
 	Stored     float64 `json:"stored_mib" jsonschema:"size of the images that were built"`
 	StorageMiB int     `json:"storage_mib,omitempty" jsonschema:"limit for that"`
 	KeepDays   int     `json:"keep_days,omitempty" jsonschema:"images are deleted after this many days"`
+	Flakes     int     `json:"flakes" jsonschema:"number of your flakes"`
+	MostFlakes int     `json:"most_flakes,omitempty" jsonschema:"limit for that"`
 }
 
 // Percent is how much of the minutes is used.
@@ -157,7 +160,9 @@ func (u *Usage) Percent() int {
 }
 
 // Limited reports whether there is a limit at all.
-func (u *Usage) Limited() bool { return u.Minutes+u.JobMinutes+u.Jobs+u.Waiting+u.StorageMiB > 0 }
+func (u *Usage) Limited() bool {
+	return u.Minutes+u.JobMinutes+u.Jobs+u.Waiting+u.StorageMiB+u.MostFlakes > 0
+}
 
 // GetUsage shows the limits of the account.
 func (a *App) GetUsage(ctx context.Context, _ none) (*Usage, error) {
@@ -171,7 +176,11 @@ func (a *App) GetUsage(ctx context.Context, _ none) (*Usage, error) {
 		return nil, err
 	}
 	stored, err := a.stored(ctx, x.User.ID)
-	u := &Usage{Used: used.Minutes(), Minutes: l.Minutes, JobMinutes: l.JobMinutes, Jobs: l.Jobs, Waiting: l.Waiting, Stored: float64(stored) / (1 << 20), StorageMiB: l.StorageMiB, KeepDays: l.KeepDays}
+	if err != nil {
+		return nil, err
+	}
+	flakes, err := a.countFlakes(ctx, x.User.ID)
+	u := &Usage{Flakes: flakes, MostFlakes: l.Flakes, Used: used.Minutes(), Minutes: l.Minutes, JobMinutes: l.JobMinutes, Jobs: l.Jobs, Waiting: l.Waiting, Stored: float64(stored) / (1 << 20), StorageMiB: l.StorageMiB, KeepDays: l.KeepDays}
 	if a.Builds != nil {
 		u.On = a.Builds.Title()
 	}
@@ -205,32 +214,17 @@ func (a *App) DeleteResults(ctx context.Context, in FlakeRef) (Done, error) {
 	if err != nil {
 		return Done{}, err
 	}
-	return Done{"Deleted the images of " + f.Ref()}, os.RemoveAll(a.resultDir(f))
+	return Done{"Deleted the images of " + f.Ref()}, a.deleteResults(ctx, f)
 }
 
-// Recover cleans up after an earlier run. The server calls it before it starts
-// jobs of its own.
-func (a *App) Recover(ctx context.Context) error {
-	if err := a.Jobs.Recover(ctx); err != nil {
-		return err
-	}
-	active, err := a.Store.ActiveJobs(ctx)
-	if err != nil || len(active) > 0 { // of the command line
-		return err
-	}
-	return a.Store.FailServers(ctx)
-}
-
-// Maintain deletes what is left over: old images, and machines for builds
-// that nobody uses any more. The server calls it from time to time.
+// Maintain deletes what is left over: old images and jobs, and machines for
+// builds that nobody uses any more. The server calls it from time to time.
 func (a *App) Maintain(ctx context.Context) error {
-	var err error
-	if days := a.Limits.KeepDays; days > 0 {
-		old, _ := filepath.Glob(filepath.Join(a.Dir, "results", "*", "*"))
-		for _, path := range old {
-			if i, e := os.Lstat(path); e == nil && time.Since(i.ModTime()) > time.Duration(days)*24*time.Hour {
-				err = errors.Join(err, os.RemoveAll(path))
-			}
+	err := a.Jobs.Prune(ctx)
+	results, _ := filepath.Glob(filepath.Join(a.Dir, "results", "*", "*"))
+	for _, path := range results {
+		if t, ok := a.expires(path); ok && !t.IsZero() && time.Now().After(t) {
+			err = errors.Join(err, a.deleteResult(ctx, path))
 		}
 	}
 	if a.Builds != nil {

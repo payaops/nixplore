@@ -47,8 +47,8 @@ func (a *App) Repo(ctx context.Context, f *store.Flake) (*repo.Repo, error) {
 	return repo.Open(ctx, a.repoDir(f))
 }
 
-func (a *App) removeRepo(f *store.Flake) error {
-	return errors.Join(os.RemoveAll(a.repoDir(f)), os.RemoveAll(a.resultDir(f)))
+func (a *App) removeRepo(ctx context.Context, f *store.Flake) error {
+	return errors.Join(os.RemoveAll(a.repoDir(f)), a.deleteResults(ctx, f))
 }
 
 // release finds a release by its tag; "latest" and an empty name mean the
@@ -404,11 +404,13 @@ type ImageRequest struct {
 
 // ImageResult lists the files of an image.
 type ImageResult struct {
-	Flake  string      `json:"flake"`
-	Unit   string      `json:"unit"`
-	Format string      `json:"format"`
-	Out    string      `json:"out" jsonschema:"store path"`
-	Files  []ImageFile `json:"files"`
+	Flake   string      `json:"flake"`
+	Unit    string      `json:"unit"`
+	Format  string      `json:"format"`
+	Out     string      `json:"out" jsonschema:"store path"`
+	Files   []ImageFile `json:"files"`
+	Expires time.Time   `json:"expires,omitzero" jsonschema:"when the files are deleted; missing when they stay"`
+	Deleted bool        `json:"deleted,omitempty" jsonschema:"the files are not there any more, build the image again"`
 }
 
 // ImageFile is a file to download.

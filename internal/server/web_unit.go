@@ -75,6 +75,7 @@ type unitPage struct {
 	Builders []app.Value
 	JSON     string
 	CanBuild bool
+	KeepDays int // until an image is deleted
 }
 
 // Head is what the title and the tabs need.
@@ -194,7 +195,7 @@ func (s *Server) unit(r *http.Request) (*unitPage, error) {
 	if f.Editable {
 		p.More = extends(f.Ref(), u)
 	}
-	p.Disks = diskPlans(u.Disk)
+	p.Disks, p.KeepDays = diskPlans(u.Disk), s.app.Limits.KeepDays
 	for _, im := range known.Images {
 		if len(p.Images) == 0 || p.Images[len(p.Images)-1].Title != im.Group {
 			p.Images = append(p.Images, imageGroup{Title: im.Group})

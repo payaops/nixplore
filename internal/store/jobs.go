@@ -47,20 +47,21 @@ type Job struct {
 	Result   json.RawMessage `json:"result,omitempty"`
 	Error    json.RawMessage `json:"error,omitempty" jsonschema:"what went wrong and what to do about it"`
 	PID      int             `json:"-"`
+	Request  string          `json:"-"` // how to start it again, empty when that is not possible
 	Created  time.Time       `json:"created"`
 	Started  time.Time       `json:"started,omitzero"`
 	Finished time.Time       `json:"finished,omitzero"`
 }
 
 const jobQuery = `SELECT j.id, j.user_id, u.name, coalesce(j.flake_id, 0), coalesce(o.name || '/' || f.name, ''), j.kind, j.title, j.status, j.steps, j.result, j.error,
-  j.pid, j.created, j.started, j.finished
+  j.pid, j.request, j.created, j.started, j.finished
 FROM jobs j JOIN users u ON u.id = j.user_id LEFT JOIN flakes f ON f.id = j.flake_id LEFT JOIN users o ON o.id = f.owner_id `
 
 func scanJob(r scanner) (*Job, error) {
 	var j Job
 	var steps, result, failure string
 	var created, started, finished int64
-	if err := r.Scan(&j.ID, &j.UserID, &j.User, &j.FlakeID, &j.Flake, &j.Kind, &j.Title, &j.Status, &steps, &result, &failure, &j.PID, &created, &started, &finished); err != nil {
+	if err := r.Scan(&j.ID, &j.UserID, &j.User, &j.FlakeID, &j.Flake, &j.Kind, &j.Title, &j.Status, &steps, &result, &failure, &j.PID, &j.Request, &created, &started, &finished); err != nil {
 		return nil, translate(err)
 	}
 	j.Created, j.Started, j.Finished = at(created), at(started), at(finished)
@@ -79,13 +80,23 @@ func (s *Store) CreateJob(ctx context.Context, j Job) (*Job, error) {
 	if j.FlakeID != 0 {
 		flake = j.FlakeID
 	}
-	r, err := s.db.ExecContext(ctx, "INSERT INTO jobs(user_id, flake_id, kind, title, status, steps, pid, created) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
-		j.UserID, flake, j.Kind, j.Title, Queued, encode(append([]Step{}, j.Steps...)), j.PID, now())
+	r, err := s.db.ExecContext(ctx, "INSERT INTO jobs(user_id, flake_id, kind, title, status, steps, pid, request, created) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		j.UserID, flake, j.Kind, j.Title, Queued, encode(append([]Step{}, j.Steps...)), j.PID, j.Request, now())
 	if err != nil {
 		return nil, translate(err)
 	}
 	id, _ := r.LastInsertId()
 	return s.Job(ctx, id)
+}
+
+// RestartJob puts a job back into the queue as if it had never run.
+func (s *Store) RestartJob(ctx context.Context, j Job) (*Job, error) {
+	err := s.exec(ctx, "UPDATE jobs SET title = ?, status = ?, steps = ?, result = '', error = '', started = 0, finished = 0, pid = ?, request = ? WHERE id = ?",
+		j.Title, Queued, encode(append([]Step{}, j.Steps...)), j.PID, j.Request, j.ID)
+	if err != nil {
+		return nil, err
+	}
+	return s.Job(ctx, j.ID)
 }
 
 // Job finds a job.
@@ -114,8 +125,8 @@ func (s *Store) UpdateJob(ctx context.Context, j *Job) error {
 		}
 		return t.UnixMilli()
 	}
-	return s.exec(ctx, "UPDATE jobs SET status = ?, steps = ?, result = ?, error = ?, started = ?, finished = ? WHERE id = ?",
-		j.Status, encode(append([]Step{}, j.Steps...)), string(j.Result), string(j.Error), ms(j.Started), ms(j.Finished), j.ID)
+	return s.exec(ctx, "UPDATE jobs SET status = ?, steps = ?, result = ?, error = ?, started = ?, finished = ?, pid = ? WHERE id = ?",
+		j.Status, encode(append([]Step{}, j.Steps...)), string(j.Result), string(j.Error), ms(j.Started), ms(j.Finished), j.PID, j.ID)
 }
 
 // RequestCancel asks the process that runs a job to stop it.

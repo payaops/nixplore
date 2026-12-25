@@ -119,8 +119,8 @@ func TestRecover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Recover(ctx); err != nil {
-		t.Fatal(err)
+	if again, err := m.Recover(ctx); err != nil || len(again) != 0 {
+		t.Fatal(again, err)
 	}
 	if j, _ = s.Job(ctx, j.ID); j.Status != store.Failed || !strings.Contains(string(j.Error), "Start it again") {
 		t.Errorf("%+v", j)
@@ -141,7 +141,7 @@ func waitFor(t *testing.T, m *Manager, id int64) *store.Job {
 // TestFair lets a person run one job at a time, while others go on.
 func TestFair(t *testing.T) {
 	m, s, spec := setup(t)
-	m.slots = make(chan struct{}, 2)
+	m.parallel = 2
 	ctx := context.Background()
 	b, err := s.CreateUser(ctx, "b", "", store.Member)
 	if err != nil {
@@ -269,12 +269,12 @@ func TestNews(t *testing.T) {
 			return got, time.Since(begin)
 		}
 		now, _ := news(time.Second, 0, "")
-		seen, pos := Seen(now), m.size(j.ID)
+		seen, pos := m.Seen(now), m.size(j.ID)
 		if _, took := news(300*time.Millisecond, pos, seen); took < 290*time.Millisecond {
 			t.Errorf("%s: returned after %s without news", name, took)
 		}
 		time.AfterFunc(50*time.Millisecond, func() { do(func(r *Run) { r.Logf("a", "hello") }) })
-		if got, took := news(10*time.Second, pos, seen); took > 2*time.Second || Seen(got) != seen || m.size(j.ID) <= pos {
+		if got, took := news(10*time.Second, pos, seen); took > 2*time.Second || m.Seen(got) != seen || m.size(j.ID) <= pos {
 			t.Errorf("%s: a line took %s", name, took)
 		}
 		// Without the log only the steps count.
@@ -282,18 +282,164 @@ func TestNews(t *testing.T) {
 			t.Errorf("%s: returned after %s because of the log", name, took)
 		}
 		time.AfterFunc(50*time.Millisecond, func() { do(func(r *Run) { r.Set("a", store.Running, name) }) })
-		if got, took := news(10*time.Second, -1, seen); took > 2*time.Second || Seen(got) == seen || got.Steps[0].Note != name {
+		if got, took := news(10*time.Second, -1, seen); took > 2*time.Second || m.Seen(got) == seen || got.Steps[0].Note != name {
 			t.Errorf("%s: a step took %s: %+v", name, took, got.Steps)
 		}
 	}
 	time.AfterFunc(50*time.Millisecond, func() { close(next) })
 	now, _ := s.Job(context.Background(), j.ID)
 	for range 3 { // the end can come in two parts, the last step and the result
-		if now, err = m.News(context.Background(), j.ID, -1, Seen(now)); err != nil {
+		if now, err = m.News(context.Background(), j.ID, -1, m.Seen(now)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if now.Status != store.Succeeded {
 		t.Errorf("%+v", now)
+	}
+}
+
+// TestQueue starts the oldest job first and says where the others are.
+func TestQueue(t *testing.T) {
+	m, s, spec := setup(t)
+	ctx := context.Background()
+	b, err := s.CreateUser(ctx, "b", "", store.Member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold, started := make(chan struct{}), make(chan string, 20)
+	start := func(user int64, name string, builds bool) int64 {
+		t.Helper()
+		x := spec
+		x.User, x.PerUser, x.Builds, x.Steps = user, 1, builds, nil
+		j, err := m.Start(ctx, x, func(context.Context, *Run) (any, error) {
+			started <- name
+			if builds {
+				<-hold
+			}
+			return nil, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j.ID
+	}
+	place := func(id int64, want string) {
+		t.Helper()
+		got := ""
+		if p := m.Place(id); p != nil {
+			got = p.String()
+		}
+		if got != want {
+			t.Errorf("job %d: %q instead of %q", id, got, want)
+		}
+	}
+	first := start(spec.User, "a1", true)
+	if x := <-started; x != "a1" {
+		t.Fatal(x)
+	}
+	a2, b1, b2 := start(spec.User, "a2", true), start(b.ID, "b1", true), start(b.ID, "b2", true)
+	c, err := s.CreateUser(ctx, "c", "", store.Member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c1 := start(c.ID, "c1", true)
+	place(first, "")
+	place(a2, "Waiting for another job of yours to finish.")
+	place(b1, "Waiting for a free place. This job is the next one.")
+	place(b2, "Waiting for another job of yours to finish.")
+	place(c1, "Waiting for a free place. 1 other job starts before this one.")
+	// What needs no Nix does not wait for builds, not even for those of the same person.
+	waitFor(t, m, start(spec.User, "quick", false))
+	if x := <-started; x != "quick" {
+		t.Error(x)
+	}
+	// News come when the place changes.
+	j, err := s.Job(ctx, b2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen, news := m.Seen(j), make(chan bool)
+	go func() {
+		limited, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		m.News(limited, b2, -1, seen)
+		news <- true
+	}()
+	time.Sleep(20 * time.Millisecond) // let it wait
+	if err := m.Cancel(ctx, b1); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, m, b1)
+	begun := time.Now()
+	<-news
+	if time.Since(begun) > 10*time.Second {
+		t.Error("nobody told that the place changed")
+	}
+	place(b2, "Waiting for a free place. This job is the next one.")
+	close(hold)
+	for _, id := range []int64{first, a2, b2, c1} {
+		waitFor(t, m, id)
+	}
+	// Of those that may run, the oldest goes first.
+	for _, want := range []string{"a2", "b2", "c1"} {
+		if got := <-started; got != want {
+			t.Errorf("%s instead of %s", got, want)
+		}
+	}
+	if len(m.queue)+len(m.busy)+m.taken[true]+m.taken[false] != 0 {
+		t.Errorf("something is left: %v %v %v", m.queue, m.busy, m.taken)
+	}
+}
+
+// TestStop puts jobs that can be repeated back into the queue.
+func TestStop(t *testing.T) {
+	m, s, spec := setup(t)
+	ctx := context.Background()
+	m.Keep = func(j *store.Job) bool { return j.Request != "" }
+	work := func(ctx context.Context, r *Run) (any, error) {
+		return nil, r.Do(ctx, "a", func(log func(string)) (string, error) {
+			log("first")
+			<-ctx.Done()
+			return "", context.Cause(ctx)
+		})
+	}
+	var ids []int64
+	for _, q := range []string{"x", "", "y", ""} {
+		spec.Request = q
+		j, err := m.Start(ctx, spec, work)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, j.ID)
+	}
+	for j, _ := s.Job(ctx, ids[0]); j.Steps[0].Status != store.Running; j, _ = s.Job(ctx, ids[0]) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	m.Close()
+	for i, want := range []store.Status{store.Queued, store.Failed, store.Queued, store.Failed} {
+		if j, _ := s.Job(ctx, ids[i]); j.Status != want || !j.Started.IsZero() || want == store.Failed && !strings.Contains(string(j.Error), "Start it again") {
+			t.Errorf("job %d: %+v", i, j)
+		}
+	}
+	next := New(s, m.dir, 1)
+	next.Keep = m.Keep
+	defer next.Close()
+	again, err := next.Recover(ctx)
+	if err != nil || len(again) != 2 || again[0].ID != ids[0] || again[1].ID != ids[2] || again[0].Request != "x" {
+		t.Fatalf("%+v %v", again, err)
+	}
+	spec.Again, spec.Request = again[0], "x"
+	j, err := next.Start(ctx, spec, func(ctx context.Context, r *Run) (any, error) {
+		return nil, r.Do(ctx, "a", func(log func(string)) (string, error) { log("second"); return "", nil })
+	})
+	if err != nil || j.ID != ids[0] {
+		t.Fatalf("%+v %v", j, err)
+	}
+	if j = waitFor(t, next, j.ID); j.Status != store.Succeeded || len(j.Error) != 0 {
+		t.Errorf("%+v", j)
+	}
+	lines, _, _ := next.Log(j.ID, 0)
+	if len(lines) != 3 || lines[0].Text != "first" || !strings.Contains(lines[1].Text, "restarted") || lines[2].Text != "second" {
+		t.Errorf("%+v", lines)
 	}
 }

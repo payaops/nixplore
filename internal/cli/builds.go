@@ -38,6 +38,7 @@ func (o *buildOptions) flags(f *pflag.FlagSet) {
 		{&o.limits.Waiting, "limit-waiting", "jobs of an account that wait or run", p.Waiting},
 		{&o.limits.StorageMiB, "limit-storage", "MiB of images that each account can keep", p.StorageMiB},
 		{&o.limits.KeepDays, "keep-days", "days until images are deleted", p.KeepDays},
+		{&o.limits.Flakes, "limit-flakes", "flakes that each account can have", p.Flakes},
 	} {
 		usage := x.usage + "; 0 for no limit"
 		if x.open > 0 {
@@ -94,7 +95,7 @@ func (o *buildOptions) config(cfg *app.Config) error {
 	for _, x := range []struct {
 		value *int
 		std   int
-	}{{&l.Minutes, std.Minutes}, {&l.AllMinutes, std.AllMinutes}, {&l.JobMinutes, std.JobMinutes}, {&l.Jobs, std.Jobs}, {&l.Waiting, std.Waiting}, {&l.StorageMiB, std.StorageMiB}, {&l.KeepDays, std.KeepDays}} {
+	}{{&l.Minutes, std.Minutes}, {&l.AllMinutes, std.AllMinutes}, {&l.JobMinutes, std.JobMinutes}, {&l.Jobs, std.Jobs}, {&l.Waiting, std.Waiting}, {&l.StorageMiB, std.StorageMiB}, {&l.KeepDays, std.KeepDays}, {&l.Flakes, std.Flakes}} {
 		if *x.value < 0 {
 			*x.value = x.std
 		}

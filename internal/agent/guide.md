@@ -74,6 +74,8 @@ An edit is a JSON list. `unit` may be left out when the flake has one unit.
 To follow a job, call `get_job` with `wait`, and with `next` and `seen` of its
 last answer as `from` and `seen`. It returns as soon as there is new output or a
 step changes. With `wait` alone it returns when the job is finished.
+While a job is `queued`, `queue` says what it waits for. Images do not stay
+forever: the result of the job has `expires`, and `deleted` afterwards.
 `watch_changes` does the same for edits, releases and jobs of a flake. Use it
 when a person works on the same flake.
 

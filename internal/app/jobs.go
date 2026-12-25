@@ -22,9 +22,10 @@ func init() {
 // JobView is a job with its log.
 type JobView struct {
 	*store.Job
-	Log  []jobs.Line `json:"log,omitempty"`
-	Next int64       `json:"next,omitempty" jsonschema:"position in the log to continue from"`
-	Seen string      `json:"seen,omitempty" jsonschema:"state of the steps; pass it as seen to wait for the next change"`
+	Queue *jobs.Place `json:"queue,omitempty" jsonschema:"what the job waits for, while it is queued"`
+	Log   []jobs.Line `json:"log,omitempty"`
+	Next  int64       `json:"next,omitempty" jsonschema:"position in the log to continue from"`
+	Seen  string      `json:"seen,omitempty" jsonschema:"state of the steps; pass it as seen to wait for the next change"`
 }
 
 // maxWait limits how long a request is kept open.
@@ -39,6 +40,9 @@ func (a *App) start(ctx context.Context, spec jobs.Spec, work func(context.Conte
 	spec.User = x.User.ID
 	a.admitted.Lock()
 	defer a.admitted.Unlock()
+	if err := a.remember(ctx, x, &spec); err != nil {
+		return nil, err
+	}
 	if err := a.admit(ctx, x, &spec); err != nil {
 		return nil, err
 	}
@@ -126,9 +130,13 @@ func (a *App) GetJob(ctx context.Context, in JobRequest) (*JobView, error) {
 		}
 	}
 	v := &JobView{Job: j, Next: in.From}
-	if !j.Status.Done() {
-		v.Seen = jobs.Seen(j)
+	if j.Status == store.Queued {
+		v.Queue = a.Jobs.Place(j.ID)
 	}
+	if !j.Status.Done() {
+		v.Seen = a.Jobs.Seen(j)
+	}
+	a.dated(j)
 	if in.NoLog {
 		return v, nil
 	}

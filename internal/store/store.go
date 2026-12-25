@@ -103,6 +103,8 @@ CREATE TABLE servers(
   name TEXT NOT NULL UNIQUE, address TEXT NOT NULL DEFAULT '', size TEXT NOT NULL, location TEXT NOT NULL, price TEXT NOT NULL,
   state TEXT NOT NULL, created INTEGER NOT NULL);
 CREATE INDEX servers_user ON servers(user_id, id);
+`, `
+ALTER TABLE jobs ADD COLUMN request TEXT NOT NULL DEFAULT '';
 `}
 
 // Open opens or creates the database. Tokens and keys in it are encrypted with

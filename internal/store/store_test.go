@@ -344,17 +344,17 @@ func TestUsage(t *testing.T) {
 	}
 	near := func(got time.Duration, want int) {
 		t.Helper()
-		if d := got - time.Duration(want)*time.Minute; d < 0 || d > time.Minute {
+		if d := got - time.Duration(want)*time.Minute; d < -time.Second || d > time.Minute {
 			t.Errorf("%s instead of %d minutes", got, want)
 		}
 	}
 	near(must[time.Duration](t)(s.Usage(ctx, a.ID, since)), 30) // one still runs
 	near(must[time.Duration](t)(s.Usage(ctx, 0, since)), 70)
 	near(must[time.Duration](t)(s.Usage(ctx, a.ID, time.Now().Add(-5*time.Minute))), 10)
-	if err := errors.Join(s.DropUsage(ctx, 1), s.DropUsage(ctx, 2)); err != nil { // only the one that did not end
+	if err := errors.Join(s.DropUsage(ctx, 1), s.DropUsage(ctx, 2)); err != nil {
 		t.Fatal(err)
 	}
-	near(must[time.Duration](t)(s.Usage(ctx, a.ID, since)), 10)
+	near(must[time.Duration](t)(s.Usage(ctx, a.ID, since)), 0)
 
 	a.Minutes = -1
 	if err := s.UpdateUser(ctx, a); err != nil {

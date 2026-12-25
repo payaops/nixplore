@@ -214,9 +214,60 @@ func TestResults(t *testing.T) {
 	if u := call[*Usage](t, a, ctx, "get_usage", `{}`); u.Stored != 1 {
 		t.Errorf("%+v", u)
 	}
+	// The job says until when the image is there.
+	image := func(want bool) ImageResult {
+		t.Helper()
+		j := &store.Job{Kind: "image", Status: store.Succeeded, FlakeID: f.ID, Result: json.RawMessage(`{"flake":"alice/x","unit":"nixos/box","format":"iso","out":"/x","files":[]}`)}
+		a.dated(j)
+		var r ImageResult
+		if err := json.Unmarshal(j.Result, &r); err != nil || r.Deleted == want {
+			t.Errorf("%s %v", j.Result, err)
+		}
+		return r
+	}
+	link := filepath.Join(a.resultDir(f), "nixos-box-iso")
+	image(false)
+	if err := os.Symlink("/nix/store/00000000000000000000000000000000-x.iso", link); err != nil {
+		t.Fatal(err)
+	}
+	if r := image(true); time.Until(r.Expires) < 167*time.Hour || time.Until(r.Expires) > 168*time.Hour {
+		t.Errorf("%+v", r)
+	}
+	// What is only linked goes from the Nix store of the server, too.
+	var gone []string
+	a.Nix = &nix.Nix{Bin: "/bin/false", Exec: func(_ context.Context, _ string, args []string, _ nix.Command) ([]byte, error) {
+		if _, err := os.Lstat(link); err == nil {
+			t.Error("the link still protects the path")
+		}
+		gone = append(gone, strings.Join(args[max(0, len(args)-3):], " "))
+		return nil, nil
+	}}
 	call[Done](t, a, ctx, "delete_results", `{"flake":"x"}`)
+	if !slices.Equal(gone, []string{"store delete /nix/store/00000000000000000000000000000000-x.iso"}) {
+		t.Errorf("%q", gone)
+	}
+	image(false)
 	if _, err := os.Stat(fresh); !errors.Is(err, os.ErrNotExist) {
 		t.Error("the image is still there")
+	}
+}
+
+func TestFlakeLimit(t *testing.T) {
+	a, ctx, _ := public(t, Limits{Flakes: 2})
+	call[*FlakeView](t, a, ctx, "create_flake", `{"name":"y"}`)
+	fails(t, a, ctx, "create_flake", `{"name":"z"}`, Limited, "you have 2 flakes, and 2 is the most")
+	fails(t, a, ctx, "fork_flake", `{"flake":"x","name":"z"}`, Limited, "Delete one")
+	if u := call[*Usage](t, a, ctx, "get_usage", `{}`); u.Flakes != 2 || u.MostFlakes != 2 || !u.Limited() {
+		t.Errorf("%+v", u)
+	}
+	call[Done](t, a, ctx, "delete_flake", `{"flake":"y"}`)
+	call[*FlakeView](t, a, ctx, "create_flake", `{"name":"z"}`)
+	boss, err := a.LocalActor(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "b", "c"} {
+		call[*FlakeView](t, a, WithActor(context.Background(), boss), "create_flake", `{"name":"`+name+`"}`)
 	}
 }
 

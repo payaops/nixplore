@@ -381,6 +381,13 @@ func (n *Nix) ClosureSize(ctx context.Context, path string) (int64, error) {
 	return size, nil
 }
 
+// Delete removes a path from the Nix store. It fails when something still needs
+// the path.
+func (n *Nix) Delete(ctx context.Context, path string) error {
+	_, err := n.Run(ctx, Command{Args: []string{"store", "delete", path}})
+	return err
+}
+
 // Verify compares the contents of a closure with their recorded hashes.
 func (n *Nix) Verify(ctx context.Context, path string, log func(string)) error {
 	_, err := n.Run(ctx, Command{Args: []string{"store", "verify", "--recursive", "--no-trust", path}, Log: log})
