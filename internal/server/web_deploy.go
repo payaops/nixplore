@@ -83,10 +83,17 @@ func (s *Server) deployPage(w http.ResponseWriter, r *http.Request) error {
 	}
 	release := r.FormValue("release")
 	p, err := run[*app.Plan](s, r, "plan_deployment", app.PlanRequest{Flake: ref(r), Unit: unitRef(r), Release: release})
+	if x := app.Describe(err); x != nil && x.Code == app.NotFound && release != "draft" && f.Editable && slices.ContainsFunc(f.Units, func(u app.UnitView) bool { return u.Ref == unitRef(r) }) {
+		// The unit is newer than the release, but nixplore can deploy it.
+		q := r.URL.Query()
+		q.Set("release", "draft")
+		http.Redirect(w, r, f.Base+"/deploy/"+unitRef(r)+"?"+q.Encode(), http.StatusSeeOther)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	d := data{"P": p, "At": f.Base + "/deploy/" + p.Unit, "Release": release, "Images": known.Images, "Open": r.FormValue("way"), "Kind": model.Kind(r.PathValue("kind")), "Apart": s.app.Builds != nil}
+	d := data{"P": p, "NoLinks": release == "draft" && f.Unsaved, "At": f.Base + "/deploy/" + p.Unit, "Release": release, "Images": known.Images, "Open": r.FormValue("way"), "Kind": model.Kind(r.PathValue("kind")), "Apart": s.app.Builds != nil}
 	var tags []string
 	for i := f.Releases; i > 0; i-- {
 		tags = append(tags, fmt.Sprintf("v%d", i))

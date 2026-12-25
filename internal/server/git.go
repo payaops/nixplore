@@ -164,7 +164,7 @@ func (s *Server) publicScript(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	text, err := s.app.InstallScript(r.Context(), f, r.PathValue("kind")+"/"+r.PathValue("name"))
+	text, err := s.app.InstallScript(r.Context(), f, unitRef(r), r.URL.Query().Get("release"))
 	if err != nil {
 		s.fail(w, r, err)
 		return

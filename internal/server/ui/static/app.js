@@ -216,7 +216,7 @@
   const opened = new Map();
   document.addEventListener("htmx:beforeSwap", () => {
     opened.clear();
-    for (const d of document.querySelectorAll("section details[id]")) opened.set(d.id, d.open);
+    for (const d of document.querySelectorAll("section details[id], details.way")) opened.set(d.id, d.open);
     const e = document.activeElement;
     typing = e?.id && /^(INPUT|TEXTAREA)$/.test(e.tagName) && !/^(checkbox|radio|file)$/.test(e.type) ? { id: e.id, value: e.value } : null;
   });
@@ -230,6 +230,7 @@
     for (const [id, open] of opened) {
       const d = document.getElementById(id);
       if (d?.closest("section")) d.open = open;
+      else if (d && open) d.open = true; // the address may have opened another one
     }
   });
   // A message about the last action is out of date once the next one starts.
@@ -328,9 +329,10 @@
     if (field.tagName !== "SELECT") return field.value !== field.defaultValue;
     return field.selectedIndex !== Math.max(0, [...field.options].findIndex((option) => option.defaultSelected));
   };
-  // Nobody loses a place or something typed when the page is drawn again.
+  // Nobody loses a place or something typed when the page is drawn again, nor
+  // a secret that is shown only once.
   const idle = () =>
-    !loading() && !document.querySelector("dialog[open], details.dropdown[open], #main :focus-visible") && getSelection().isCollapsed &&
+    !loading() && !document.querySelector("dialog[open], details.dropdown[open], #main :focus-visible, #main [data-once]") && getSelection().isCollapsed &&
     ![...document.querySelectorAll("#main input, #main textarea, #main select")].some(edited);
 
   const redraw = async () => {

@@ -82,6 +82,21 @@ func pick(doc *model.Flake, ref string, suits func(*model.Unit) bool) (*model.Un
 	return u, nil
 }
 
+// unsaved reports whether a flake was changed after its latest release.
+func unsaved(f *store.Flake) bool { return f.Releases > 0 && f.Rev != f.ReleaseRev }
+
+// notReleased explains why a release lacks a unit that the flake has by now.
+func notReleased(err error, f *store.Flake, unit, tag string, mine bool) error {
+	if tag == "draft" || !mine || unit == "" {
+		return err
+	}
+	u, missing := f.Doc.Find(unit)
+	if missing != nil {
+		return err
+	}
+	return problem(NotFound, "%s is not in %s; create a release with it, or use the release draft for the current state", u.Ref(), tag)
+}
+
 // useful units are of use on their own. Modules are parts of others.
 func useful(u *model.Unit) bool { return u.Kind != model.Module }
 
@@ -92,6 +107,7 @@ func (a *App) PlanDeployment(ctx context.Context, in PlanRequest) (*Plan, error)
 		return nil, err
 	}
 	doc, tag := f.Doc, "draft"
+	older := "" // the release, when it is not the latest one
 	base := strings.TrimSuffix(a.access(ctx, f).Git, ".git")
 	ref := base + "/archive/main.tar.gz"
 	if in.Release != "draft" && (in.Release != "" || f.Releases > 0) {
@@ -103,12 +119,12 @@ func (a *App) PlanDeployment(ctx context.Context, in PlanRequest) (*Plan, error)
 			return nil, err
 		}
 		if tag = r.Tag(); r.Number != f.Releases {
-			ref = base + "/archive/" + tag + ".tar.gz"
+			ref, older = base+"/archive/"+tag+".tar.gz", tag
 		}
 	}
 	u, err := pick(doc, in.Unit, useful)
 	if err != nil {
-		return nil, err
+		return nil, notReleased(err, f, in.Unit, tag, ActorFrom(ctx).CanEdit(f))
 	}
 	p := &Plan{Flake: f.Ref(), Release: tag, Unit: u.Ref()}
 	note := func(format string, args ...any) { p.Notes = append(p.Notes, fmt.Sprintf(format, args...)) }
@@ -118,6 +134,20 @@ func (a *App) PlanDeployment(ctx context.Context, in PlanRequest) (*Plan, error)
 		note("There is no release yet. nixplore can deploy the current state, but commands that download the flake work only after the first release. Create one first.")
 	case tag != "draft" && f.Rev != f.ReleaseRev && mine:
 		note("The flake was changed after %s. Create a release to deploy the changes.", tag)
+	case tag == "draft" && unsaved(f) && mine:
+		latest, err := a.release(ctx, f, "")
+		if err != nil {
+			return nil, err
+		}
+		old, err := a.released(ctx, f, latest)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := old.Find(u.Ref()); err != nil {
+			note("%s is not in %s, so commands that download the flake do not work for it yet. nixplore can deploy the current state. Create a release for everything else.", u.Ref(), latest.Tag())
+		} else {
+			note("The flake was changed after %s. nixplore can deploy the current state, but commands that download the flake use %[1]s. Create a release first to get the changes there.", latest.Tag())
+		}
 	}
 	if f.Visibility == store.Private {
 		note("The flake is private, so Nix needs an access token for the commands that download it. Create one at %s/settings#tokens, the next page says how Nix uses it. Or share the flake by a secret link, then Nix needs no token.", a.base(ctx))
@@ -144,7 +174,7 @@ func (a *App) PlanDeployment(ctx context.Context, in PlanRequest) (*Plan, error)
 			p.Disks = append(p.Disks, PlanDisk{gen.DiskName(u.Disk, i), d})
 		}
 	}
-	w := ways{a: a, ctx: ctx, f: f, doc: doc, u: u, ref: ref, base: base, mine: mine, canBuild: ActorFrom(ctx).Allowed(store.BuildScope) && mine && a.canNix()}
+	w := ways{a: a, ctx: ctx, f: f, doc: doc, u: u, ref: ref, base: base, older: older, draft: tag == "draft" && unsaved(f), mine: mine, canBuild: ActorFrom(ctx).Allowed(store.BuildScope) && mine && a.canNix()}
 	p.Ways = w.list()
 	return p, nil
 }
@@ -156,6 +186,8 @@ type ways struct {
 	doc            *model.Flake
 	u              *model.Unit
 	ref, base      string
+	older          string // the release, when it is not the latest one
+	draft          bool   // the current state, which differs from the latest release
 	mine, canBuild bool
 	out            []Way
 }
@@ -180,15 +212,25 @@ func shellWord(s string) string {
 // script is the command that downloads and runs the install script.
 func (w *ways) script(options string) []PlanStep {
 	if w.f.Visibility == store.Private && w.mine {
-		return []PlanStep{{Text: "The flake is private, so make an install link. It contains the command to run on the machine. Only this machine can use it, and it expires after a day.",
-			Command: "nixplore link create " + w.f.Doc.Name + " " + w.u.Ref()}}
+		if w.draft {
+			return []PlanStep{{Text: "The flake is private, so the machine needs an install link. Links install releases: create a release with the changes first, then make a link for it."}}
+		}
+		cmd := "nixplore link create " + w.f.Doc.Name + " " + w.u.Ref()
+		if w.older != "" {
+			cmd += " --release " + w.older
+		}
+		return []PlanStep{{Text: "The flake is private, so make an install link. It contains the command to run on the machine. Only this machine can use it, and it expires after a day.", Command: cmd}}
+	}
+	address := w.base + "/install/" + w.u.Ref()
+	if w.older != "" {
+		address += "?release=" + w.older
 	}
 	run := "sh"
 	if options != "" {
 		run += " -s -- " + options
 	}
 	return []PlanStep{{Text: "Run this on the machine. It installs Nix if necessary, shows what it is going to do and asks before it changes anything.",
-		Command: "curl -fsSL " + shellWord(w.base+"/install/"+w.u.Ref()) + " | " + run}}
+		Command: "curl -fsSL " + shellWord(address) + " | " + run}}
 }
 
 // sudo is what this machine needs to change the system.

@@ -103,15 +103,35 @@ func TestPlan(t *testing.T) {
 	}
 	fails(t, a, ctx, "plan_deployment", `{"flake":"all","unit":"nixos/nope"}`, NotFound, "nope")
 
+	// Commands for an older release do not install the latest one.
+	finish(t, a, ctx, call[*JobView](t, a, ctx, "create_release", `{"flake":"all"}`), store.Succeeded)
+	old := func() string {
+		return find(call[*Plan](t, a, ctx, "plan_deployment", `{"flake":"all","unit":"home/sam","release":"v1"}`), "command").Steps[0].Command
+	}
+	if c := old(); !strings.Contains(c, "/install/home/sam?release=v1' | sh") {
+		t.Errorf("public flake: %s", c)
+	}
+	call[*ShareResult](t, a, ctx, "share_flake", `{"flake":"all","visibility":"private"}`)
+	if c := old(); c != "nixplore link create all home/sam --release v1" {
+		t.Errorf("private flake: %s", c)
+	}
+	call[*ShareResult](t, a, ctx, "share_flake", `{"flake":"all","visibility":"public"}`)
+
 	f, err := a.Find(ctx, "all")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := a.InstallScript(ctx, f, "nixos/server")
+	s, err := a.InstallScript(ctx, f, "nixos/server", "")
 	if err != nil || !strings.Contains(s, "flake='https://nix.example.org/"+p.Flake+"/archive/main.tar.gz'") || !strings.Contains(s, "unit='nixos/server'") || !strings.Contains(s, "report=''") {
 		t.Errorf("%v %.900s", err, s)
 	}
-	if _, err := a.InstallScript(ctx, f, "module/base"); err == nil {
+	if s, err := a.InstallScript(ctx, f, "nixos/server", "v1"); err != nil || !strings.Contains(s, "/archive/v1.tar.gz'") {
+		t.Errorf("a fixed release: %v %.900s", err, s)
+	}
+	if _, err := a.InstallScript(ctx, f, "nixos/server", "v9"); Describe(err).Code != NotFound {
+		t.Errorf("%v", err)
+	}
+	if _, err := a.InstallScript(ctx, f, "module/base", ""); err == nil {
 		t.Error("a module cannot be installed")
 	}
 }
