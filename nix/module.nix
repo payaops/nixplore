@@ -504,6 +504,7 @@ in
       partOf = [ "nftables.service" ];
       path = [
         pkgs.iproute2
+        pkgs.iptables
         pkgs.nftables
       ];
       serviceConfig = {

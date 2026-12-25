@@ -102,6 +102,9 @@
         curl = "curl -fsS -o /dev/null --max-time 5 "
         inside = "ip netns exec nixplore-build " + curl
         server.succeed(inside + "http://203.0.113.2/")
+        # Docker and some firewalls drop whatever they do not know.
+        server.succeed("iptables -P FORWARD DROP")
+        server.succeed(inside + "http://203.0.113.2/")
         for url in [
             f"http://{private}/",
             "http://203.0.113.1:7474/healthz",
@@ -115,6 +118,7 @@
         server.succeed(inside + "http://203.0.113.2/")
         server.fail(inside + f"http://{private}/")
         server.succeed("systemctl restart nixplore-build-network.service")
+        assert server.succeed("iptables -S FORWARD | grep -c nxb0").strip() == "2"
         server.succeed(inside + "http://203.0.113.2/")
 
     with subtest("a machine for a build starts and goes away"):
@@ -124,7 +128,9 @@
             "runuser -u nixplore -- ssh -i /tmp/k/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "
             "-o 'ProxyCommand=nixplore build-machine --connect /run/nixplore-build.sock --key /tmp/k/key.pub' root@build-machine "
         )
-        assert "build-machine" in server.succeed(ssh + "'hostname && nix --version'", timeout=600)
+        # It has the internet from the first moment.
+        out = server.succeed(ssh + "'hostname && nix --version && curl -fsS --max-time 10 http://203.0.113.2/'", timeout=600)
+        assert "build-machine" in out and "hello" in out, out
         server.wait_until_succeeds("test -z \"$(systemctl list-units --no-legend 'nixplore-build@*')\"", timeout=60)
         # Others cannot start one.
         server.fail("runuser -u nobody -- nixplore build-machine --connect /run/nixplore-build.sock --key /etc/hostname </dev/null")

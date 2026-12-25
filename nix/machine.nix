@@ -67,6 +67,9 @@
     # The machine may not reach the network of the host, where its name
     # servers often are.
     dhcpcd.extraConfig = "nohook resolv.conf";
+    # IPv6 is often ready first, but may lead nowhere. A job that starts before
+    # there is an IPv4 address cannot download anything.
+    dhcpcd.wait = "ipv4";
     nameservers = [
       "9.9.9.9"
       "1.1.1.1"

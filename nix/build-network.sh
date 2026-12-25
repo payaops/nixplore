@@ -14,7 +14,17 @@ gateway=10.231.77.1
 address=10.231.77.2
 private="0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3"
 
+# Docker and some firewalls drop forwarded packets that they do not know, and a
+# rule that accepts in our own table does not change that. So their table has to
+# let ours through. The rules below come before it and still drop what is not
+# allowed. This works no matter who starts first, and Docker keeps the rules.
+pass() {
+	iptables -w "$1" FORWARD -i "$outside" -j ACCEPT &&
+		iptables -w "$1" FORWARD -o "$outside" -j ACCEPT
+}
+
 down() {
+	while pass -D 2>/dev/null; do :; done
 	ip link delete "$outside" 2>/dev/null || true
 	ip netns delete "$name" 2>/dev/null || true
 	nft delete table inet nixplore_build 2>/dev/null || true
@@ -68,6 +78,8 @@ up() {
 	if [ "$(cat /proc/sys/net/ipv4/ip_forward)" != 1 ]; then
 		echo 1 >/proc/sys/net/ipv4/ip_forward
 	fi
+	# Without iptables nobody uses it to drop packets either.
+	pass -I || echo "The rules for iptables could not be added. If a firewall drops forwarded packets, builds have no internet." >&2
 }
 
 case "${1-}" in

@@ -382,7 +382,7 @@ var webApps = []webApp{
 			b.u.Set("services.n8n.environment", env)
 		}},
 	{Choice: Choice{Value: "stirling-pdf", Label: "Stirling PDF", Group: wDev, Help: "Merge, split, convert and sign PDF files"},
-		port: 8250, uploads: "2g", start: "Everybody who can reach the site can use it.",
+		port: 8250, uploads: "2g", unfree: true, start: "Everybody who can reach the site can use it.",
 		setup: func(b *build, s site, db string) {
 			on(b.u, "services.stirling-pdf.enable")
 			b.u.Set("services.stirling-pdf.environment", map[string]any{"SERVER_PORT": 8250, "SERVER_ADDRESS": "127.0.0.1", "SYSTEM_ENABLEANALYTICS": "false"})
