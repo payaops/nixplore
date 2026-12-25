@@ -92,6 +92,10 @@ func (d *drafts) drop(id string) {
 
 const review = "review" // the last step
 
+// fromTop shows another step from its beginning. The same step, drawn again
+// after an answer, stays where it is.
+const fromTop = "outerHTML show:window:top"
+
 // field is a question on the page.
 type field struct {
 	wizard.Field
@@ -562,6 +566,7 @@ func (s *Server) wizardForm(w http.ResponseWriter, r *http.Request) error {
 		s.drafts.drop(d.ID)
 		p := &wizardPage{WizardView: &app.WizardView{WizardSummary: app.WizardSummary{ID: wiz.ID, Title: wiz.Title}}, Icon: wiz.Icon, D: d, Done: res}
 		w.Header().Set("HX-Push-Url", "/"+res.Flake+"/"+res.Unit)
+		w.Header().Set("HX-Reswap", fromTop)
 		s.showWizard(w, r, p)
 		return nil
 	}
@@ -572,6 +577,7 @@ func (s *Server) wizardForm(w http.ResponseWriter, r *http.Request) error {
 	}
 	if d.Step != before {
 		w.Header().Set("HX-Push-Url", "/wizards/"+id+"?"+url.Values{"d": {d.ID}, "step": {d.Step}}.Encode())
+		w.Header().Set("HX-Reswap", fromTop)
 	}
 	s.showWizard(w, r, p)
 	return nil

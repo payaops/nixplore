@@ -327,7 +327,9 @@ func TestWizardBoxes(t *testing.T) {
 						} else {
 							f.Del(name)
 						}
-						p = b.part("POST", at, pairs(f)...).is(200)
+						if p = b.part("POST", at, pairs(f)...).is(200); p.Header.Get("HX-Reswap") != "" {
+							t.Errorf("%s: a click on %s moves the page", wiz.ID, x.ID)
+						}
 					}
 					// It ends as it began, for the questions that follow.
 					if f = p.form("wizard-form"); x.Default == true {
@@ -341,7 +343,9 @@ func TestWizardBoxes(t *testing.T) {
 			f = p.form("wizard-form")
 			fill(f, wiz, map[string]string{"script": "echo hello"})
 			f.Set("go", "next")
-			p = b.part("POST", at, pairs(f)...).is(200)
+			if p = b.part("POST", at, pairs(f)...).is(200); !strings.HasSuffix(p.Header.Get("HX-Reswap"), "show:window:top") {
+				t.Errorf("%s: the step after %s does not start at the top", wiz.ID, f.Get("shown"))
+			}
 		}
 		if !strings.Contains(p.Body, `id="target-new"`) {
 			t.Errorf("%s does not reach the review", wiz.ID)
