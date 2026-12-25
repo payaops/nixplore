@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -630,19 +631,10 @@ func (c *Catalog) buildOptions(ctx context.Context, id string, o SyncOptions) ([
 		return nil, "", fmt.Errorf("unknown source %q", id)
 	}
 	url := k.URLFor("nixos-" + o.Release)
-	meta, err := c.nix(ctx, "flake", "metadata", "--json", url)
+	rev, err := c.commit(ctx, url)
 	if err != nil {
 		return nil, "", err
 	}
-	var m struct {
-		Locked struct {
-			Rev string `json:"rev"`
-		} `json:"locked"`
-	}
-	if err := json.Unmarshal(meta, &m); err != nil {
-		return nil, "", err
-	}
-	rev := m.Locked.Rev
 	var have string
 	c.db.QueryRowContext(ctx, "SELECT revision FROM sources WHERE id = ? AND release = ? AND count > 0", id, o.Release).Scan(&have)
 	if have == rev && rev != "" && !o.Force {
@@ -666,6 +658,26 @@ func (c *Catalog) buildOptions(ctx context.Context, id string, o SyncOptions) ([
 	}
 	data, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(out)), file))
 	return data, rev, err
+}
+
+// commit returns the commit that a flake reference points to now.
+func (c *Catalog) commit(ctx context.Context, url string) (string, error) {
+	if c.Pin != nil {
+		if pinned := c.Pin(ctx, url); pinned != "" {
+			return path.Base(pinned), nil // none of these references has a folder
+		}
+	}
+	meta, err := c.nix(ctx, "flake", "metadata", "--json", url)
+	if err != nil {
+		return "", err
+	}
+	var m struct {
+		Locked struct {
+			Rev string `json:"rev"`
+		} `json:"locked"`
+	}
+	err = json.Unmarshal(meta, &m)
+	return m.Locked.Rev, err
 }
 
 func (c *Catalog) nix(ctx context.Context, args ...string) ([]byte, error) {

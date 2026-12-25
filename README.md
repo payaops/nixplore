@@ -233,6 +233,11 @@ mirror, have places of their own, and the oldest job that may run starts first. 
 page of a job says how many go before it. When the service restarts, checks, builds,
 releases and pushes that waited or ran start again; deployments do not.
 
+GitHub answers only 60 questions an hour to a server that is not logged in. nixplore
+finds the newest commits of inputs with git instead, which has no such limit, so
+many people can check and update flakes without a token. Only the description and
+the license of a project that somebody packages may be missing when it is reached.
+
 `nixplore job usage` and the settings show what is left. An administrator can give
 one account more with `nixplore user update NAME --minutes-per-day 600`, and has no
 limits.
