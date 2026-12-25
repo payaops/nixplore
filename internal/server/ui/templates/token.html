@@ -4,7 +4,10 @@
 <div class="box"><div class="box-head"><h2>How to use it</h2></div><div class="box-body stack">
   <div><p class="strong">Command line on another computer</p>{{template "cmd" (print "nixplore login " .Data.Base " --server-token " $t.Secret)}}</div>
   <div><p class="strong">Agents with MCP over HTTP, such as Claude Code</p>{{template "cmd" (print "claude mcp add --transport http nixplore " .Data.Base "/mcp --header \"Authorization: Bearer " $t.Secret "\"")}}</div>
-  <div><p class="strong">git and Nix</p><p class="muted">git asks for a name and a password: enter your name and the token. For Nix, put this line into <code>~/.config/nix/netrc</code> and set <code>netrc-file</code> to it.</p></div>
+  <div class="stack-sm"><p class="strong">Nix, for private flakes</p><p class="muted">Run this once on the computer that uses the flake. Nix then sends the token when it downloads from here.</p>{{template "cmd" .Data.Netrc}}
+    <p class="muted">Commands with <code>sudo</code> may not read the settings of your account. Add this to them, for example to <code>sudo nixos-rebuild switch</code>:</p>{{template "cmd" "--option netrc-file ~/.config/nix/netrc"}}
+    <p class="muted">A flake can be downloaded after its first release.</p></div>
+  <div><p class="strong">git</p><p class="muted">git asks for a name and a password: enter your name and the token.</p></div>
   <div><p class="strong">REST API</p>{{template "cmd" (print "curl -H \"Authorization: Bearer " $t.Secret "\" " .Data.Base "/api/v1/list_flakes")}}</div>
 </div></div>
 <p><a class="btn" href="/settings">Back to the settings</a></p>

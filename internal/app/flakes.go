@@ -328,7 +328,7 @@ func (a *App) access(ctx context.Context, f *store.Flake) Access {
 		out.Note = "The addresses work after the first release."
 	}
 	if f.Visibility == store.Private {
-		out.Note = strings.TrimSpace(out.Note + " The flake is private: git asks for your user name and an access token. For Nix, add them to its netrc file.")
+		out.Note = strings.TrimSpace(out.Note + " The flake is private: git asks for your user name and an access token. For Nix, add them to its netrc file; the page of a new token has the commands.")
 	}
 	if u, err := url.Parse(base); err == nil && slices.Contains([]string{"localhost", "127.0.0.1", "::1"}, u.Hostname()) {
 		out.Note = strings.TrimSpace(out.Note + " Only this computer can reach the server. Use a mirror, or let the server listen on the network, to share it.")

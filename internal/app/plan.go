@@ -115,9 +115,12 @@ func (a *App) PlanDeployment(ctx context.Context, in PlanRequest) (*Plan, error)
 	mine := ActorFrom(ctx).CanEdit(f)
 	switch {
 	case f.Releases == 0:
-		note("There is no release yet. nixplore can deploy the current state, but the commands for other machines work after the first release.")
+		note("There is no release yet. nixplore can deploy the current state, but commands that download the flake work only after the first release. Create one first.")
 	case tag != "draft" && f.Rev != f.ReleaseRev && mine:
 		note("The flake was changed after %s. Create a release to deploy the changes.", tag)
+	}
+	if f.Visibility == store.Private {
+		note("The flake is private, so Nix needs an access token for the commands that download it. Create one at %s/settings#tokens, the next page says how Nix uses it. Or share the flake by a secret link, then Nix needs no token.", a.base(ctx))
 	}
 	if mine {
 		n := 0
