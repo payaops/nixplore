@@ -55,6 +55,18 @@
     else if (requestConfig.verb !== "get") requestConfig.elt.closest("dialog[open]")?.close();
   });
 
+  // htmx adds the new version of a part before it removes the old one. The
+  // browser would follow the old one down, and end at the bottom of the page.
+  let swaps = 0;
+  document.addEventListener("htmx:beforeSwap", (event) => {
+    if (event.detail.target.id === "flash") return; // a message must not move the page
+    const page = document.documentElement.style;
+    const swap = ++swaps;
+    page.overflowAnchor = "none";
+    // The second frame comes after the page was laid out again.
+    requestAnimationFrame(() => requestAnimationFrame(() => swap === swaps && (page.overflowAnchor = "")));
+  });
+
   // Menus close when something else is used.
   document.addEventListener("click", (event) => {
     for (const menu of document.querySelectorAll("details.dropdown[open]"))

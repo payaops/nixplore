@@ -40,6 +40,10 @@ func newShell(t *testing.T) *shell {
 	t.Setenv("NIXPLORE_SERVER", "")
 	t.Setenv("NIXPLORE_TOKEN", "")
 	catalogtest.Write(t, filepath.Join(dir, "catalog.db"))
+	// Nothing listens there, also when this computer runs a server.
+	if err := os.WriteFile(filepath.Join(dir, "url"), []byte("http://127.0.0.1:1 http://127.0.0.1:1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	return &shell{t, []string{"--data", dir}}
 }
 
