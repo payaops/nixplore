@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -74,6 +75,9 @@ func (f *Flake) Validate() error {
 		}
 		files[p] = true
 		f.Files[i].Path = p
+		if err := checkBlob(file); err != nil {
+			return Invalid("%v", err)
+		}
 	}
 	seen := map[string]bool{}
 	for _, u := range f.Units {
@@ -179,6 +183,16 @@ func (u *Unit) validate() error {
 			return fmt.Errorf("file %s is defined twice", file.Path)
 		}
 		targets[file.Path] = true
+		if err := checkBlob(file); err != nil {
+			return err
+		}
+	}
+	if u.Shell != nil {
+		for _, s := range u.Shell.Scripts {
+			if s.Blob != "" {
+				return fmt.Errorf("the script %s has to be text", s.Path)
+			}
+		}
 	}
 	for _, im := range u.Images {
 		if u.Kind != NixOS || !image.MatchString(im) {
@@ -241,6 +255,21 @@ func checkPackage(p string) error {
 	}
 	if !pkgAttr.MatchString(p) {
 		return fmt.Errorf("%q is not a package attribute", p)
+	}
+	return nil
+}
+
+var blobName = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+func checkBlob(f File) error {
+	if f.Blob == "" {
+		if f.Size != 0 {
+			return fmt.Errorf("file %s: size is only for uploaded contents", f.Path)
+		}
+		return nil
+	}
+	if !blobName.MatchString(f.Blob) || f.Content != "" || f.Size < 0 {
+		return fmt.Errorf("file %s: blob is the SHA-256 of uploaded contents, and content has to be empty then", f.Path)
 	}
 	return nil
 }

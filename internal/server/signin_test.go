@@ -36,6 +36,7 @@ type forge struct {
 	id       int
 	login    string
 	emails   string
+	person   string // answer of OpenID Connect
 	deny     bool
 	lifetime int               // of tokens in seconds, 0 for ever
 	codes    map[string]string // code -> challenge
@@ -114,6 +115,7 @@ func newForge(t *testing.T, s *site) *forge {
 		json.NewEncoder(w).Encode(map[string]any{"id": f.id, "login": f.login, "username": f.login})
 	})
 	api("GET /user/emails", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, f.emails) })
+	api("GET /userinfo", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, f.person) })
 	create := func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var in struct{ Name string }
@@ -155,9 +157,9 @@ func newForge(t *testing.T, s *site) *forge {
 	// The paths of the services differ, the rest is the same.
 	f.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/login/oauth/authorize", "/oauth/authorize":
+		case "/login/oauth/authorize", "/oauth/authorize", "/o/oauth2/v2/auth", "/common/oauth2/v2.0/authorize":
 			r.URL.Path = "/authorize"
-		case "/login/oauth/access_token", "/oauth/token":
+		case "/login/oauth/access_token", "/oauth/token", "/common/oauth2/v2.0/token":
 			r.URL.Path = "/token"
 		}
 		m.ServeHTTP(w, r)
@@ -166,6 +168,9 @@ func newForge(t *testing.T, s *site) *forge {
 	s.app.Clients = map[hosting.ID]hosting.Client{}
 	for _, h := range s.app.Hosting {
 		h.Web, h.API, h.HTTP = f.URL, f.URL, f.Client()
+		if h.Tokens != "" {
+			h.Tokens = f.URL
+		}
 		s.app.Clients[h.ID] = hosting.Client{ID: "client", Secret: "hush"}
 	}
 	return f
@@ -337,6 +342,62 @@ func TestGitHubLogin(t *testing.T) {
 	b.post("/settings/disconnect", "service", "github").is(422).has("only way to log in")
 	b.post("/settings/password", "password", "a new long password", "again", "a new long password").is(200)
 	b.post("/settings/disconnect", "service", "github").is(200).has("Disconnected Settings")
+}
+
+func TestOtherLogins(t *testing.T) {
+	s := start(t, true)
+	f := newForge(t, s)
+	s.user("kim", "kim@gmail.com")
+	s.user("lee", "lee@example.org")
+
+	b := f.visitor(s)
+	b.get("/login").is(200).has("Continue with Google", "Continue with Microsoft")
+	// Only addresses that Google manages tell who somebody is.
+	f.person = `{"sub":"1","email":"lee@example.org","email_verified":true}`
+	b.get("/login/google").has("No account here belongs to", "at Google")
+	f.person = `{"sub":"1","email":"kim@gmail.com"}`
+	b.get("/login/google").has("No account here belongs to")
+	f.person = `{"sub":"1","email":"kim@gmail.com","email_verified":true}`
+	b.get("/login/google?next=/settings").is(200).has("<b>kim</b>, a member")
+	f.person = `{"sub":"2","email":"lee@example.org","email_verified":true,"hd":"example.org"}`
+	f.visitor(s).get("/login/google?next=/settings").is(200).has("<b>lee</b>, a member")
+	f.person = `{}`
+	f.visitor(s).get("/login/google").has("does not say whose account it is")
+	// Anybody can give themselves any address at Microsoft.
+	f.person = `{"sub":"3","email":"kim@gmail.com","email_verified":true,"name":"Kim"}`
+	b = f.visitor(s)
+	b.get("/login/microsoft").has("No account here belongs to", "at Microsoft")
+
+	s.app.SignUp = true
+	b.get("/login").has("Continue with GitHub, Google or Microsoft, that creates an account")
+	b.get("/login/microsoft").is(200).has("<strong>kim-2</strong>")
+	u, err := s.app.Store.User(s.ctx, "kim-2")
+	if err != nil || u.Email != "" {
+		t.Errorf("%+v %v", u, err)
+	}
+	c, err := s.app.Store.Connection(s.ctx, u.ID, "microsoft")
+	if err != nil || c.Token != "" || !c.SignIn {
+		t.Errorf("%+v %v", c, err)
+	}
+
+	// With a second way in, the first can go.
+	b.post("/settings/disconnect", "service", "microsoft").is(422).has("only way to log in")
+	f.person = `{"sub":"4","name":"Kim"}`
+	b.get("/settings/connect/google").is(200).has("You can log in with it now")
+	if c, _ = s.app.Store.Connection(s.ctx, u.ID, "google"); c.Token != "" || c.Refresh != "" {
+		t.Errorf("a login keeps a token: %+v", c)
+	}
+	b.post("/settings/disconnect", "service", "microsoft").is(200).has("Disconnected").hasNot("Repositories that were made")
+	b.post("/settings/disconnect", "service", "google").is(422).has("only way to log in")
+	b.post("/settings/connect", "service", "google", "token", "x").is(400).has("github, gitlab or codeberg")
+	if got := strings.Join(f.scopes, ","); strings.Trim(strings.ReplaceAll(got, "openid email profile", ""), ",") != "" {
+		t.Errorf("scopes: %s", got)
+	}
+
+	// What is not set up is not offered.
+	delete(s.app.Clients, hosting.Microsoft)
+	b.get("/settings").has("Google").hasNot("Microsoft")
+	b.get("/login/microsoft").is(404)
 }
 
 func TestLoginFlowIsBound(t *testing.T) {

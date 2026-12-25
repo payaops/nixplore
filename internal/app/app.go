@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -41,11 +42,12 @@ type Config struct {
 	Accounts bool   // people have to log in; otherwise everything belongs to the person at this computer
 	Parallel int    // jobs at the same time
 
-	SignUp  bool                          // people create their own accounts, by email or with GitHub
+	SignUp  bool                          // people create their own accounts, by email or with an account at another service
 	NewRole store.Role                    // of the accounts that people create; member when empty
 	Mail    *mail.Sender                  // nil when the server sends no messages
 	Clients map[hosting.ID]hosting.Client // logins at other services, as they are registered there
 
+	Web    http.Handler  // the website, once there is one
 	Builds runner.Source // makes the machines that run Nix; nil to use this one
 	Limits Limits        // for everybody but administrators
 }
@@ -65,6 +67,8 @@ type App struct {
 
 	found    findings
 	mails    throttle
+	blobs    sync.RWMutex // held for writing while unused uploads are removed
+	releases releaseCache
 	renewing sync.Mutex // held while tokens of connected accounts change
 	admitted sync.Mutex // held while a job is counted and added
 	held     held

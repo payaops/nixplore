@@ -32,13 +32,14 @@
   </section>
   <section class="box" id="connections">
     <div class="box-head"><h2>Connected accounts</h2></div>
-    <div class="box-body"><p class="muted">nixplore creates repositories in these accounts and pushes your releases there, when you add a mirror to a flake.</p></div>
-    {{range .Data.Connections}}<div class="box-row top">{{if eq (print .Service) "github"}}{{icon "mark-github"}}{{else}}{{icon "repo" "muted"}}{{end}}
+    <div class="box-body"><p class="muted">nixplore creates repositories in accounts with mirrors and pushes your releases there, when you add a mirror to a flake.{{$login := false}}{{range .Data.Connections}}{{if not .Mirrors}}{{$login = true}}{{end}}{{end}}{{if $login}} With others you only log in.{{end}}</p></div>
+    {{range .Data.Connections}}<div class="box-row top">{{if eq (print .Service) "github"}}{{icon "mark-github"}}{{else if .Mirrors}}{{icon "repo" "muted"}}{{else}}{{icon "sign-in" "muted"}}{{end}}
       <div class="grow"><b>{{.Title}}</b>{{with .Login}} <span class="muted">{{.}}</span>{{end}}{{if .Push}} <span class="label green">Mirrors</span>{{end}}{{if and .SignIn $.Accounts}} <span class="label">Login</span>{{end}}
-        {{if and .Web (not .Push)}}<div class="small muted">{{if eq (print .Service) "codeberg"}}Codeberg cannot limit what a connected program may do, so nixplore gets access to the whole account. A token can be limited.{{else if eq (print .Service) "github"}}nixplore gets access to your repositories{{if $.Accounts}}, and you can log in here with GitHub{{end}}.{{else}}nixplore gets access to your projects.{{end}}</div>{{end}}
-        {{if not .Push}}<details class="small mt-sm"{{if not .Web}} open{{end}}><summary class="muted">Connect with a token</summary><form class="inline-form mt-sm" method="post" action="/settings/connect"><input type="hidden" name="service" value="{{.Service}}"><input class="grow" type="password" name="token" placeholder="Access token" aria-label="Access token of {{.Title}}" autocomplete="off" required><button class="btn sm">Connect</button></form>
+        {{if and (not .Mirrors) (not .SignIn)}}<div class="small muted">You can log in here with {{.Title}} afterwards. This server learns your name and your email address there, nothing else.</div>{{end}}
+        {{if and .Web .Mirrors (not .Push)}}<div class="small muted">{{if eq (print .Service) "codeberg"}}Codeberg cannot limit what a connected program may do, so nixplore gets access to the whole account. A token can be limited.{{else if eq (print .Service) "github"}}nixplore gets access to your repositories{{if $.Accounts}}, and you can log in here with GitHub{{end}}.{{else}}nixplore gets access to your projects.{{end}}</div>{{end}}
+        {{if and .Mirrors (not .Push)}}<details class="small mt-sm"{{if not .Web}} open{{end}}><summary class="muted">Connect with a token</summary><form class="inline-form mt-sm" method="post" action="/settings/connect"><input type="hidden" name="service" value="{{.Service}}"><input class="grow" type="password" name="token" placeholder="Access token" aria-label="Access token of {{.Title}}" autocomplete="off" required><button class="btn sm">Connect</button></form>
           <p class="muted mt-sm"><a href="{{.TokenPage}}" target="_blank" rel="noreferrer">Create a token at {{.Title}}</a> with {{.TokenRights}}.</p></details>{{end}}</div>
-      {{if and .Web (not .Push)}}<a class="btn sm" href="/settings/connect/{{.Service}}" hx-boost="false">Connect</a>{{end}}
+      {{if and .Web (not .Push) (or .Mirrors (not .SignIn))}}<a class="btn sm" href="/settings/connect/{{.Service}}" hx-boost="false">Connect</a>{{end}}
       {{if .Login}}<form method="post" action="/settings/disconnect"><input type="hidden" name="service" value="{{.Service}}"><button class="btn sm red">Disconnect</button></form>{{end}}</div>{{end}}
   </section>
   {{if .Data.Clouds}}<section class="box" id="servers">
@@ -55,11 +56,12 @@
   {{with .Data.Usage}}<section class="box" id="limits">
     <div class="box-head"><h2>Limits</h2></div>
     <div class="box-body stack-sm">
-      {{with .On}}<p class="muted">Each job runs on {{.}}, which is deleted afterwards.</p>{{end}}
+      {{if $me.CanBuild}}{{with .On}}<p class="muted">Each job runs on {{.}}, which is deleted afterwards.</p>{{end}}
       {{if .Minutes}}<p><label for="minutes-used"><b>{{printf "%.0f" .Used}} of {{.Minutes}} minutes</b> of builds used in the last 24 hours</label></p><progress id="minutes-used" max="100" value="{{.Percent}}">{{.Percent}}%</progress>
-      {{else}}<p><b>{{printf "%.0f" .Used}} minutes</b> of builds used in the last 24 hours, without a limit</p>{{end}}
+      {{else}}<p><b>{{printf "%.0f" .Used}} minutes</b> of builds used in the last 24 hours, without a limit</p>{{end}}{{end}}
       <dl class="facts">{{with .JobMinutes}}<dt>One job</dt><dd>{{.}} minutes at most</dd>{{end}}{{with .Jobs}}<dt>At the same time</dt><dd>{{plural . "job" "jobs"}}</dd>{{end}}{{with .Waiting}}<dt>Waiting or running</dt><dd>{{plural . "job" "jobs"}} at most</dd>{{end}}
-        <dt>Images</dt><dd>{{printf "%.0f" .Stored}} MiB{{with .StorageMiB}} of {{.}} MiB{{end}}{{with .KeepDays}}, deleted after {{plural . "day" "days"}}{{end}}</dd>
+        <dt>Storage</dt><dd>{{printf "%.0f" .Stored}} MiB{{with .StorageMiB}} of {{.}} MiB{{end}}, with flakes, uploads and images</dd>{{with .KeepDays}}
+        <dt>Images</dt><dd>deleted after {{plural . "day" "days"}}</dd>{{end}}
         <dt>Flakes</dt><dd>{{.Flakes}}{{with .MostFlakes}} of {{.}}{{end}}</dd></dl></div>
   </section>{{end}}
   <section class="box" id="tokens">

@@ -146,14 +146,42 @@
   on("click", "[data-empty]", (button) => document.getElementById(button.dataset.empty).replaceChildren());
 
   // Files on this computer go into a text field.
+  // The text of a file, or null when it is something else, such as an image.
+  const textOf = async (file) => {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes.includes(0)) return null;
+    try {
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    } catch {
+      return null;
+    }
+  };
+  const base64 = (file) =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.slice(reader.result.indexOf(",") + 1));
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+
   on("change", "input[type=file][data-into]", async (input) => {
     const file = input.files[0];
     if (!file) return;
+    const text = await textOf(file);
+    if (text === null) {
+      const note = document.createElement("div");
+      note.className = "flash error";
+      note.textContent = `${file.name} is not a text file. Add it with Upload instead.`;
+      messages(input).replaceChildren(note);
+      note.scrollIntoView({ block: "nearest" });
+      input.value = "";
+      return;
+    }
     const fill = (field, value) => {
       field.value = value;
       field.dispatchEvent(new Event("input", { bubbles: true }));
     };
-    fill(document.getElementById(input.dataset.into), await file.text());
+    fill(document.getElementById(input.dataset.into), text);
     const path = document.getElementById(input.dataset.path);
     if (path && !path.value) fill(path, file.name);
   });
@@ -163,8 +191,10 @@
     const files = [];
     for (const file of input.files) {
       const path = (file.webkitRelativePath || file.name).replace(/^[^/]*\//, input.webkitdirectory ? "" : "$&");
-      if (/(^|\/)(\.git|\.direnv|node_modules|result)(\/|$)/.test(path) || file.size > 1 << 20) continue;
-      files.push({ path, content: await file.text() });
+      if (/(^|\/)(\.git|\.direnv|node_modules|result)(\/|$)/.test(path) || file.size > 8 << 20) continue;
+      const content = await textOf(file);
+      if (content === null) files.push({ path, content: "", data: await base64(file) });
+      else if (file.size <= 1 << 20) files.push({ path, content });
     }
     document.getElementById(input.dataset.folder).value = JSON.stringify(files);
   });

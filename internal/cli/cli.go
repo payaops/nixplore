@@ -217,7 +217,7 @@ var groupTitles = map[string]string{
 	"mirror": "Push releases to other git servers", "job": "Follow and stop jobs", "wizard": "Answer questions, get a configuration",
 	"account": "Your account", "token": "Access tokens for scripts and agents", "user": "Accounts on a server", "index": "Update the search index",
 	"cloud": "Servers with your configurations in your account at a cloud provider", "results": "Images that were built",
-	"unit": "Add and remove units", "file": "Add and remove files",
+	"unit": "Add and remove units", "file": "Add and remove files", "module": "Use modules and packages of other flakes",
 }
 
 // split takes the form of a command apart: its words and its parameters.

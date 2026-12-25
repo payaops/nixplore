@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -18,7 +19,7 @@ import (
 
 // PackageQuery selects packages. The zero value lists the most popular ones.
 type PackageQuery struct {
-	Query      string `json:"query,omitempty" jsonschema:"words to look for in the name, command and description"`
+	Query      string `json:"query,omitempty" jsonschema:"words to look for in the name, command and description; also =name, ^start, end$, !without, ~similar, \"a phrase\" and |"`
 	Release    string `json:"release,omitempty" jsonschema:"release number or channel, defaults to the current stable release"`
 	Category   string `json:"category,omitempty" jsonschema:"category id, see list_categories"`
 	Collection string `json:"collection,omitempty" jsonschema:"package set, such as vimPlugins or python3Packages"`
@@ -31,6 +32,7 @@ type PackageQuery struct {
 // PackageResult is one page of matches.
 type PackageResult struct {
 	Total    int       `json:"total"`
+	Similar  bool      `json:"similar,omitempty" jsonschema:"nothing matches the words as they are written, these names are close to them"`
 	Release  string    `json:"release"`
 	Packages []Package `json:"packages"`
 }
@@ -73,6 +75,14 @@ func scanPackage(rows interface{ Scan(...any) error }) (Package, error) {
 	return p, json.Unmarshal(info, &p.PackageInfo)
 }
 
+// counted is a row with the number of all rows at its end.
+type counted struct {
+	*sql.Rows
+	total *int
+}
+
+func (c counted) Scan(to ...any) error { return c.Rows.Scan(append(to, c.total)...) }
+
 // SearchPackages finds packages, best match first.
 func (c *Catalog) SearchPackages(ctx context.Context, q PackageQuery) (PackageResult, error) {
 	res := PackageResult{Release: c.Resolve(ctx, "packages", ReleaseOf(q.Release)), Packages: []Package{}}
@@ -90,26 +100,42 @@ func (c *Catalog) SearchPackages(ctx context.Context, q PackageQuery) (PackageRe
 		where, args = where+" AND (p.platforms & ?) <> 0", append(args, platformMask([]string{q.System}))
 	}
 	run := func(from, order string, extra []any, args []any) error {
-		if err := c.db.QueryRowContext(ctx, "SELECT count(*) FROM "+from+" WHERE "+where, args...).Scan(&res.Total); err != nil {
+		// Without the full-text index the database reads everything, so it
+		// counts on the way.
+		once := q.Query != "" && q.Offset <= 0 && !strings.HasPrefix(from, "packages_fts")
+		columns := packageColumns
+		if once {
+			columns += ", count(*) OVER ()"
+		} else if err := c.db.QueryRowContext(ctx, "SELECT count(*) FROM "+from+" WHERE "+where, args...).Scan(&res.Total); err != nil || res.Total == 0 {
 			return err
 		}
-		if res.Total == 0 {
-			return nil
-		}
 		all := append(append(slices.Clone(args), extra...), clamp(q.Limit), max(q.Offset, 0))
-		rows, err := c.db.QueryContext(ctx, "SELECT "+packageColumns+" FROM "+from+" WHERE "+where+" ORDER BY "+order+" LIMIT ? OFFSET ?", all...)
+		rows, err := c.db.QueryContext(ctx, "SELECT "+columns+" FROM "+from+" WHERE "+where+" ORDER BY "+order+" LIMIT ? OFFSET ?", all...)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			p, err := scanPackage(rows)
+			var row interface{ Scan(...any) error } = rows
+			if once {
+				row = counted{rows, &res.Total}
+			}
+			p, err := scanPackage(row)
 			if err != nil {
 				return err
 			}
 			res.Packages = append(res.Packages, p)
 		}
 		return rows.Err()
+	}
+	groups, err := parseQuery(q.Query)
+	if err != nil {
+		return res, err
+	}
+	if groups != nil {
+		w, a, score, extra := inPackages.search(groups, rankPackage)
+		where, args = where+" AND "+w, append(args, a...)
+		return res, run("packages p", "(p.weight"+score+") DESC, length(p.attr), p.attr", extra, args)
 	}
 	text := strings.ToLower(strings.TrimSpace(q.Query))
 	fts := match(text)
@@ -118,13 +144,9 @@ func (c *Catalog) SearchPackages(ctx context.Context, q PackageQuery) (PackageRe
 	}
 	base, baseArgs := where, slices.Clone(args)
 	where, args = where+" AND packages_fts MATCH ?", append(args, fts)
-	joined := strings.Join(words(text), "-")
-	like := likeEscape(text) + "%"
-	score := `(CASE WHEN lower(p.attr) = ? THEN 1000 WHEN lower(p.name) IN (?, ?) OR lower(p.program) = ? THEN 300
-		WHEN p.attr LIKE ? ESCAPE '\' THEN 160 WHEN p.name LIKE ? ESCAPE '\' OR p.program LIKE ? ESCAPE '\' THEN 120
-		WHEN p.name LIKE ? ESCAPE '\' THEN 90 ELSE 0 END
-		+ p.weight - 6 * bm25(packages_fts, 8, 10, 10, 2)) DESC, length(p.attr), p.attr`
-	if err := run("packages_fts JOIN packages p ON p.id = packages_fts.rowid", score, []any{text, text, joined, text, like, like, like, "%-" + like}, args); err != nil {
+	rank, rankArgs := rankPackage(text)
+	score := "(" + rank + " + p.weight - 6 * bm25(packages_fts, 8, 10, 10, 2)) DESC, length(p.attr), p.attr"
+	if err := run("packages_fts JOIN packages p ON p.id = packages_fts.rowid", score, rankArgs, args); err != nil {
 		return res, err
 	}
 	if res.Total == 0 {
@@ -135,9 +157,27 @@ func (c *Catalog) SearchPackages(ctx context.Context, q PackageQuery) (PackageRe
 			x := "%" + likeEscape(w) + "%"
 			args = append(args, x, x, x)
 		}
-		return res, run("packages p", "p.weight DESC, length(p.attr), p.attr", nil, args)
+		if err := run("packages p", "p.weight DESC, length(p.attr), p.attr", nil, args); err != nil {
+			return res, err
+		}
+	}
+	if res.Total == 0 {
+		w, a, score, extra := inPackages.typos(text)
+		where, args = base+" AND "+w, append(slices.Clone(baseArgs), a...)
+		if err := run("packages p", "(p.weight"+score+") DESC, length(p.attr), p.attr", extra, args); err != nil {
+			return res, err
+		}
+		res.Similar = res.Total > 0
 	}
 	return res, nil
+}
+
+// rankPackage tells how well the names of a package fit a search.
+func rankPackage(text string) (string, []any) {
+	like := likeEscape(text) + "%"
+	return `CASE WHEN lower(p.attr) = ? THEN 1000 WHEN lower(p.name) IN (?, ?) OR lower(p.program) = ? THEN 300
+		WHEN p.attr LIKE ? ESCAPE '\' THEN 160 WHEN p.name LIKE ? ESCAPE '\' OR p.program LIKE ? ESCAPE '\' THEN 120
+		WHEN p.name LIKE ? ESCAPE '\' THEN 90 ELSE 0 END`, []any{text, text, strings.Join(words(text), "-"), text, like, like, like, "%-" + like}
 }
 
 // Package returns one package by attribute path.
@@ -152,6 +192,97 @@ func (c *Catalog) Package(ctx context.Context, release, attr string) (Package, e
 		return p, ErrNotFound
 	}
 	return p, err
+}
+
+// Related is a package that has to do with another one.
+type Related struct {
+	Attr        string `json:"attr"`
+	Version     string `json:"version,omitempty"`
+	Description string `json:"description,omitempty"`
+	Variant     bool   `json:"variant,omitempty" jsonschema:"another build or release of the same program; the others are for the same purpose"`
+}
+
+// variants are endings of names that only tell builds of a program apart.
+var variants = regexp.MustCompile(`([-_](bin|esr|beta|alpha|dev|devel|devedition|unwrapped|wrapped|unstable|stable|nightly|full|minimal|lts|latest|git|gtk|gtk[234]|qt|qt[456]|cli|nox|x11|wayland|headless|lite|light|small|static|mobile|desktop|server|client|cuda|rocm|vulkan|cpu|free|legacy|mainline|fresh|still|community|enterprise)|[-_]?v?\d+([._]\d+)*)$`)
+
+func baseName(name string) string {
+	for {
+		s := variants.ReplaceAllString(name, "")
+		if s == name || len(s) < 2 {
+			return name
+		}
+		name = s
+	}
+}
+
+// common words say little about what a program is for.
+var common = strings.Fields("and the for not can you all are its any via use run new set get has let with that this from your into which using used uses based make makes written library program package tool tools utility simple small fast modern lightweight free open source software application support supports built command line interface python rust linux unix other more very easy like without through between implementation collection provides providing allows files data")
+
+// Related lists other builds of a program, and others with the same purpose.
+func (c *Catalog) Related(ctx context.Context, release string, p Package, limit int) ([]Related, error) {
+	release = c.Resolve(ctx, "packages", ReleaseOf(release))
+	out := []Related{}
+	taken := map[string]bool{p.Attr: true}
+	base := strings.ToLower(baseName(p.Name))
+	collection := collectionOf(p.Attr)
+	add := func(limit int, variant bool, fits func(Package) bool, query string, args ...any) error {
+		rows, err := c.db.QueryContext(ctx, "SELECT "+packageColumns+" FROM "+query, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() && len(out) < limit {
+			x, err := scanPackage(rows)
+			if err != nil {
+				return err
+			}
+			if !taken[x.Attr] && fits(x) {
+				taken[x.Attr] = true
+				out = append(out, Related{x.Attr, x.Version, x.Description, variant})
+			}
+		}
+		return rows.Err()
+	}
+	same := func(x Package) bool {
+		name := strings.ToLower(x.Name)
+		if baseName(name) != base && !strings.HasPrefix(name, base+"-") {
+			return false
+		}
+		home := strings.TrimSuffix(p.Homepage, "/")
+		return home != "" && strings.TrimSuffix(x.Homepage, "/") == home || p.Description != "" && x.Description == p.Description
+	}
+	if err := add(limit-limit/3, true, same, `packages p WHERE p.release = ? AND (p.name = ? COLLATE NOCASE OR p.name LIKE ? ESCAPE '\') ORDER BY p.weight DESC, length(p.attr), p.attr LIMIT 500`,
+		release, base, likeEscape(base)+"%"); err != nil {
+		return nil, err
+	}
+	// Descriptions with the same words, in the same category.
+	var purpose []string
+	for _, w := range words(p.Description) {
+		if len(w) > 2 && !slices.Contains(common, w) && !slices.Contains(purpose, `"`+w+`"`) && w != base {
+			purpose = append(purpose, `"`+w+`"`)
+		}
+	}
+	if len(purpose) < 2 || p.Category == "" || p.Category == "other" {
+		return out, nil
+	}
+	purpose = purpose[:min(len(purpose), 12)]
+	seen := map[string]bool{base: true}
+	fits := func(x Package) bool {
+		name := strings.ToLower(baseName(x.Name))
+		if collectionOf(x.Attr) != collection || x.Broken || seen[name] || same(x) {
+			return false
+		}
+		n := 0
+		for _, w := range words(x.Description) {
+			if i := slices.Index(purpose, `"`+w+`"`); i >= 0 {
+				n++
+			}
+		}
+		seen[name] = n > 1
+		return n > 1
+	}
+	return out, add(limit, false, fits, `packages_fts JOIN packages p ON p.id = packages_fts.rowid WHERE packages_fts MATCH ? AND p.release = ? AND p.category = ?
+		ORDER BY p.weight - 12 * bm25(packages_fts, 0, 0, 0, 1) DESC, length(p.attr), p.attr LIMIT 200`, "description : ("+strings.Join(purpose, " OR ")+")", release, p.Category)
 }
 
 // Collections lists the larger package sets.
@@ -206,7 +337,7 @@ func (c *Catalog) count(ctx context.Context, list []Category, query string, args
 
 // OptionQuery selects options of one module system.
 type OptionQuery struct {
-	Query    string `json:"query,omitempty" jsonschema:"words or part of an option path"`
+	Query    string `json:"query,omitempty" jsonschema:"words or part of an option path; also =part, ^start, end$, !without, ~similar, \"a phrase\" and |"`
 	Source   string `json:"source,omitempty" jsonschema:"module system: nixos (default), home, darwin or system-manager"`
 	Release  string `json:"release,omitempty" jsonschema:"release number or channel, defaults to the current stable release"`
 	Category string `json:"category,omitempty" jsonschema:"category id, see list_categories"`
@@ -219,6 +350,7 @@ type OptionQuery struct {
 // OptionResult is one page of matches.
 type OptionResult struct {
 	Total   int      `json:"total"`
+	Similar bool     `json:"similar,omitempty" jsonschema:"nothing matches the words as they are written, these paths are close to them"`
 	Source  string   `json:"source"`
 	Release string   `json:"release"`
 	Options []Option `json:"options"`
@@ -277,6 +409,15 @@ func (c *Catalog) SearchOptions(ctx context.Context, q OptionQuery) (OptionResul
 		}
 		return rows.Err()
 	}
+	groups, err := parseQuery(q.Query)
+	if err != nil {
+		return res, err
+	}
+	if groups != nil {
+		w, a, score, extra := inOptions.search(groups, rankOption)
+		where, args = where+" AND "+w, append(args, a...)
+		return res, run("options o", "(o.weight"+score+") DESC, length(o.path), o.path", extra)
+	}
 	text := strings.ToLower(strings.TrimSpace(q.Query))
 	fts := match(text)
 	if fts == "" {
@@ -284,11 +425,9 @@ func (c *Catalog) SearchOptions(ctx context.Context, q OptionQuery) (OptionResul
 	}
 	base, baseArgs := where, slices.Clone(args)
 	where, args = where+" AND options_fts MATCH ?", append(args, fts)
-	// "nginx" should list services.nginx.enable before options that mention it.
-	exact, like := "%."+likeEscape(text)+".enable", likeEscape(text)+"%"
-	score := `(CASE WHEN lower(o.path) = ? THEN 1000 WHEN o.path LIKE ? ESCAPE '\' AND o.module = 1 THEN 500 WHEN o.path LIKE ? ESCAPE '\' THEN 200
-		WHEN o.path LIKE ? ESCAPE '\' THEN 60 ELSE 0 END + o.weight - 6 * bm25(options_fts, 10, 8, 1)) DESC, length(o.path), o.path`
-	if err := run("options_fts JOIN options o ON o.id = options_fts.rowid", score, []any{text, exact, like, "%." + like}); err != nil {
+	rank, rankArgs := rankOption(text)
+	score := "(" + rank + " + o.weight - 6 * bm25(options_fts, 10, 8, 1)) DESC, length(o.path), o.path"
+	if err := run("options_fts JOIN options o ON o.id = options_fts.rowid", score, rankArgs); err != nil {
 		return res, err
 	}
 	if res.Total == 0 {
@@ -296,9 +435,27 @@ func (c *Catalog) SearchOptions(ctx context.Context, q OptionQuery) (OptionResul
 		for _, w := range words(text) {
 			where, args = where+` AND o.path LIKE ? ESCAPE '\'`, append(args, "%"+likeEscape(w)+"%")
 		}
-		return res, run("options o", "o.weight DESC, length(o.path), o.path", nil)
+		if err := run("options o", "o.weight DESC, length(o.path), o.path", nil); err != nil {
+			return res, err
+		}
+	}
+	if res.Total == 0 {
+		w, a, score, extra := inOptions.typos(text)
+		where, args = base+" AND "+w, append(slices.Clone(baseArgs), a...)
+		if err := run("options o", "(o.weight"+score+") DESC, length(o.path), o.path", extra); err != nil {
+			return res, err
+		}
+		res.Similar = res.Total > 0
 	}
 	return res, nil
+}
+
+// rankOption tells how well the path of an option fits a search: "nginx" should
+// list services.nginx.enable before options that mention it.
+func rankOption(text string) (string, []any) {
+	exact, like := "%."+likeEscape(text)+".enable", likeEscape(text)+"%"
+	return `CASE WHEN lower(o.path) = ? THEN 1000 WHEN o.path LIKE ? ESCAPE '\' AND o.module = 1 THEN 500 WHEN o.path LIKE ? ESCAPE '\' THEN 200
+		WHEN o.path LIKE ? ESCAPE '\' THEN 60 ELSE 0 END`, []any{text, exact, like, "%." + like}
 }
 
 // Segments splits an option path. Unlike nixexpr.SplitPath it accepts the

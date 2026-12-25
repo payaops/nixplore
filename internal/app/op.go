@@ -70,6 +70,7 @@ var anyJSON = &jsonschema.Schema{Description: "any JSON value"}
 func register[In, Out any](o Op, f func(*App, context.Context, In) (Out, error)) {
 	schema, err := jsonschema.For[In](&jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
 		reflect.TypeFor[json.RawMessage]():  anyJSON,
+		reflect.TypeFor[[]byte]():           {Type: "string", ContentEncoding: "base64"},
 		reflect.TypeFor[model.Kind]():       {Type: "string", Enum: []any{"nixos", "home", "darwin", "system-manager", "devshell", "package", "module"}},
 		reflect.TypeFor[wizard.Answers]():   {Type: "object", AdditionalProperties: &jsonschema.Schema{}},
 		reflect.TypeFor[store.Visibility](): {Type: "string", Enum: []any{"private", "unlisted", "public"}},

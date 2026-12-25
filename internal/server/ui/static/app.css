@@ -51,6 +51,9 @@ pre code { padding: 0; background: none; overflow-wrap: normal; }
 kbd { padding: 3px 5px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-subtle); font-size: 11px; line-height: 10px; }
 ul, ol { margin: 0 0 12px; padding-left: 2em; }
 img { max-width: 100%; }
+.picture { display: block; max-height: 480px; margin-bottom: 12px; border-radius: var(--radius); }
+.option-file { padding: 0 16px 16px; }
+meter { width: 120px; vertical-align: middle; }
 svg.icon { width: 16px; height: 16px; fill: currentColor; vertical-align: text-bottom; flex: none; }
 svg.icon.big { width: 24px; height: 24px; }
 :focus-visible { outline: 2px solid var(--accent-strong); outline-offset: -1px; border-radius: 3px; }

@@ -183,6 +183,18 @@ func enumValues(s string) []any {
 	return out
 }
 
+// TakesFile reports whether an option of this type can be set to a file, or to
+// a list of files.
+func (t Type) TakesFile() bool {
+	switch t.Kind {
+	case TString, TPath, TLines, TAny:
+		return true
+	case TList:
+		return t.Elem == nil || t.Elem.Kind != TList && t.Elem.TakesFile()
+	}
+	return false
+}
+
 // Check reports why value does not fit the type, or an empty string. Code
 // expressions always pass, since only evaluation can tell.
 func (t Type) Check(value json.RawMessage) string {

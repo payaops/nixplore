@@ -6,13 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"nixplore/internal/deploy"
 	"nixplore/internal/jobs"
+	"nixplore/internal/model"
 	"nixplore/internal/nix"
 	"nixplore/internal/repo"
 	"nixplore/internal/runner"
@@ -23,7 +27,7 @@ func init() {
 	register(Op{Name: "get_usage", Title: "Show your limits", Group: "Jobs", Use: "job usage", Idempotent: true,
 		Description: "Shows how much you may build on this server, and how much of it is used."}, (*App).GetUsage)
 	register(Op{Name: "delete_results", Title: "Delete built images", Group: "Releases", Use: "results delete FLAKE", Scope: store.WriteScope, Destructive: true, Idempotent: true,
-		Description: "Deletes the images that were built from a flake, to make room for others. They can be built again."}, (*App).DeleteResults)
+		Description: "Deletes the images that were built from a flake, to make room for others. They can be built again. With history also the earlier versions of the flake go, together with uploads that only they use."}, (*App).DeleteResults)
 }
 
 // Limits keep one account from using up the server. 0 means no limit.
@@ -33,7 +37,7 @@ type Limits struct {
 	JobMinutes int // for one job
 	Jobs       int // at the same time for each account
 	Waiting    int // jobs of an account that wait or run
-	StorageMiB int // of images for each account
+	StorageMiB int // of flakes, uploads and images for each account
 	KeepDays   int // until images are deleted
 	Flakes     int // of each account
 }
@@ -144,7 +148,7 @@ type Usage struct {
 	JobMinutes int     `json:"job_minutes,omitempty" jsonschema:"most minutes for one job"`
 	Jobs       int     `json:"jobs,omitempty" jsonschema:"jobs that run at the same time"`
 	Waiting    int     `json:"waiting,omitempty" jsonschema:"most jobs that may wait or run"`
-	Stored     float64 `json:"stored_mib" jsonschema:"size of the images that were built"`
+	Stored     float64 `json:"stored_mib" jsonschema:"size of your flakes with their history and releases, of uploads and of images"`
 	StorageMiB int     `json:"storage_mib,omitempty" jsonschema:"limit for that"`
 	KeepDays   int     `json:"keep_days,omitempty" jsonschema:"images are deleted after this many days"`
 	Flakes     int     `json:"flakes" jsonschema:"number of your flakes"`
@@ -187,37 +191,7 @@ func (a *App) GetUsage(ctx context.Context, _ none) (*Usage, error) {
 	return u, err
 }
 
-// stored is the size of the images of an account. Those in the Nix store of
-// this server are not counted, nixplore only links to them.
-func (a *App) stored(ctx context.Context, user int64) (int64, error) {
-	flakes, _, err := a.Store.Flakes(ctx, store.FlakeFilter{Owner: user, All: true, Limit: 100000})
-	if err != nil {
-		return 0, err
-	}
-	var size int64
-	for _, f := range flakes {
-		filepath.WalkDir(a.resultDir(f), func(_ string, d fs.DirEntry, err error) error {
-			if err == nil && d.Type().IsRegular() {
-				if i, err := d.Info(); err == nil {
-					size += i.Size()
-				}
-			}
-			return nil
-		})
-	}
-	return size, nil
-}
-
-// DeleteResults deletes the images of a flake.
-func (a *App) DeleteResults(ctx context.Context, in FlakeRef) (Done, error) {
-	f, err := a.own(ctx, in.Flake)
-	if err != nil {
-		return Done{}, err
-	}
-	return Done{"Deleted the images of " + f.Ref()}, a.deleteResults(ctx, f)
-}
-
-// Maintain deletes what is left over: old images and jobs, and machines for
+// Maintain deletes what is left over: old images and jobs, unused uploads, and machines for
 // builds that nobody uses any more. The server calls it from time to time.
 func (a *App) Maintain(ctx context.Context) error {
 	err := a.Jobs.Prune(ctx)
@@ -227,6 +201,7 @@ func (a *App) Maintain(ctx context.Context) error {
 			err = errors.Join(err, a.deleteResult(ctx, path))
 		}
 	}
+	err = errors.Join(err, a.cleanBlobs(ctx, 0))
 	if a.Builds != nil {
 		err = errors.Join(err, a.Builds.Sweep(ctx, a.Jobs.Running))
 	}
@@ -247,10 +222,43 @@ func (p *pipeline) start(ctx context.Context, r *jobs.Run) error {
 	return r.Do(ctx, "machine", func(log func(string)) (string, error) {
 		var err error
 		p.machine, err = p.a.Builds.Start(ctx, r.ID(), log)
+		if err == nil && p.needsWebsite() {
+			err = p.machine.Publish(ctx, p.a.URL, p.a.archives())
+		}
 		if err != nil && ctx.Err() == nil {
 			return "", problem(Failed, "%s", err)
 		}
 		return "", err
+	})
+}
+
+// needsWebsite reports whether a flake uses others of this server.
+func (p *pipeline) needsWebsite() bool {
+	return p.a.Web != nil && slices.ContainsFunc(p.f.Doc.Inputs, func(in model.Input) bool { return p.a.ownArchive(in.URL) })
+}
+
+// archives is the part of the website that build machines may use. They run
+// the code of other people, so it knows nothing but flakes that anybody with
+// the address can download.
+func (a *App) archives() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead || !archivePath.MatchString(strings.TrimPrefix(r.URL.Path, "/")) {
+			http.Error(w, "build machines only get the archives of flakes here", http.StatusForbidden)
+			return
+		}
+		base, err := url.Parse(a.URL)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		// Nothing else of the request is passed on. In particular it must not
+		// look like one from this computer.
+		q := (&http.Request{Method: r.Method, URL: &url.URL{Path: r.URL.Path}, Host: base.Host, Proto: r.Proto, ProtoMajor: r.ProtoMajor, ProtoMinor: r.ProtoMinor,
+			Header: http.Header{"X-Forwarded-Proto": {base.Scheme}}, Body: http.NoBody, RemoteAddr: "build-machine"}).WithContext(r.Context())
+		if tag := r.Header.Get("If-None-Match"); tag != "" {
+			q.Header.Set("If-None-Match", tag)
+		}
+		a.Web.ServeHTTP(w, q)
 	})
 }
 
@@ -318,7 +326,7 @@ func (p *pipeline) fetch(ctx context.Context, out, link string, log func(string)
 		err = p.machine.Fetch(ctx, out, fresh, limit)
 	}
 	if errors.Is(err, runner.ErrSize) {
-		return problem(Limited, "the image is too large: your images may take %d MiB together. Delete older ones with: nixplore results delete FLAKE", l.StorageMiB)
+		return problem(Limited, "the image is too large: your flakes, uploads and images may take %d MiB together. Delete older images with: nixplore results delete FLAKE", l.StorageMiB)
 	}
 	if err != nil {
 		return err

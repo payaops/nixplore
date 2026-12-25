@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -151,6 +150,9 @@ func (c *cli) shortcuts(root *cobra.Command) {
 			if err != nil {
 				return err
 			}
+			if !app.IsText([]byte(content)) {
+				return &app.Problem{Code: app.Invalid, Message: args[2] + " is not a text file. Add it with: nixplore file upload FLAKE FILE"}
+			}
 			return edit(cmd, args[0], model.Change{Do: "write_file", Unit: *fileUnit, Path: args[1], Content: content, Executable: executable})
 		}})
 	fileUnit = unitFlag(put)
@@ -239,10 +241,10 @@ func (c *cli) shortcuts(root *cobra.Command) {
 		}})
 }
 
-// readFolder collects the text files of a folder.
-func readFolder(dir string) ([]model.File, error) {
-	var out []model.File
-	total := 0
+// readFolder collects the files of a folder.
+func readFolder(dir string) ([]app.ImportFile, error) {
+	var out []app.ImportFile
+	total, binary := 0, 0
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -264,24 +266,32 @@ func readFolder(dir string) ([]model.File, error) {
 		if err != nil {
 			return err
 		}
-		if !utf8.Valid(data) {
-			return nil
-		}
-		if total += len(data); total > 8<<20 {
-			return &app.Problem{Code: app.Invalid, Message: dir + " contains more than 8 MiB of text, is this really a configuration?"}
-		}
 		st, err := d.Info()
 		if err != nil {
 			return err
 		}
-		out = append(out, model.File{Path: filepath.ToSlash(rel), Content: string(data), Executable: st.Mode()&0o111 != 0})
+		f := app.ImportFile{File: model.File{Path: filepath.ToSlash(rel), Executable: st.Mode()&0o111 != 0}}
+		if app.IsText(data) {
+			f.Content = string(data)
+			total += len(data)
+		} else {
+			f.Data = data
+			binary += len(data)
+		}
+		if total > 8<<20 {
+			return &app.Problem{Code: app.Invalid, Message: dir + " contains more than 8 MiB of text, is this really a configuration?"}
+		}
+		if binary > 24<<20 {
+			return &app.Problem{Code: app.Invalid, Message: dir + " contains more than 24 MiB of images and other files that are not text. Import it without them, and add them with: nixplore file upload"}
+		}
+		out = append(out, f)
 		return nil
 	})
 	return out, err
 }
 
 func (c *cli) export(ctx context.Context, flake, dir, release string) error {
-	in := map[string]any{"flake": flake}
+	in := map[string]any{"flake": flake, "binary": true}
 	if release != "" {
 		in["release"] = release
 	}
@@ -290,6 +300,11 @@ func (c *cli) export(ctx context.Context, flake, dir, release string) error {
 		return err
 	}
 	files := v.(*app.FilesResult).Files
+	for i, f := range files {
+		if f.Blob != "" {
+			files[i].Content = string(v.(*app.FilesResult).Data[f.Path])
+		}
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}

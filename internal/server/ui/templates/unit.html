@@ -10,6 +10,8 @@
   {{else if eq . "disk"}}{{template "unit-disk" $p}}{{else if eq . "hardware"}}{{template "unit-hardware" $p}}{{else if eq . "images"}}{{template "unit-images" $p}}
   {{else if eq . "shell"}}{{template "unit-shell" $p}}{{else if eq . "recipe"}}{{template "unit-recipe" $p}}{{else if eq . "module"}}{{template "unit-module" $p}}
   {{else if eq . "general"}}{{template "unit-general" $p}}{{end}}{{end}}
+  {{if and .Me (or (eq (print $p.U.Kind) "module") (eq (print $p.U.Kind) "package"))}}<section class="box" id="use"><div class="box-head">{{icon "plus" "muted"}}<h2 class="grow">Use it in your flakes</h2></div>
+    <div class="box-body"><p class="muted">{{if eq (print $p.U.Kind) "module"}}This imports the module and adds this flake as an input.{{else}}This adds the package, and this flake as an input.{{end}} Other flakes get the latest release.</p>{{template "add-to" dict "What" "from" "Name" (print $p.Ref "#" $p.U.Ref) "Targets" .Data.Targets "Label" "Add"}}</div></section>{{end}}
 </div>
 <aside class="sticky"><div id="side" hx-get="{{$p.At}}/side" hx-trigger="change, edited from:body" hx-target="this" hx-swap="innerHTML show:none" hx-include="#side input[name=file]:checked">{{template "unit-side" .Data.Side}}</div></aside>
 </div>

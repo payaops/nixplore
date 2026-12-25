@@ -168,6 +168,9 @@ func (c *cli) print(v any) error {
 		for _, p := range v.Packages {
 			rows = append(rows, []string{p.Attr, p.Version, p.Description})
 		}
+		if v.Similar {
+			c.printf("Nothing has this name. These are similar:\n\n")
+		}
 		c.table(rows, s.bold, s.dim)
 		c.more(len(v.Packages), v.Total, "packages", v.Release)
 	case *app.PackageView:
@@ -176,6 +179,9 @@ func (c *cli) print(v any) error {
 		var rows [][]string
 		for _, o := range v.Options {
 			rows = append(rows, []string{o.Path, o.Type, oneLine(o.Description)})
+		}
+		if v.Similar {
+			c.printf("Nothing matches. These paths are similar:\n\n")
 		}
 		c.table(rows, s.bold, s.dim)
 		c.more(len(v.Options), v.Total, "options", v.Source+" "+v.Release)
@@ -191,6 +197,21 @@ func (c *cli) print(v any) error {
 			c.printf("\nUse one with: nixplore add FLAKE --module nixos-hardware#%s\n", v.Profiles[0].Attr)
 		} else {
 			c.printf("No hardware profile found.\n")
+		}
+	case *app.ModuleResult:
+		var rows [][]string
+		for _, m := range v.Modules {
+			about := oneLine(m.Description)
+			if m.Problem != "" {
+				about = m.Problem
+			}
+			rows = append(rows, []string{m.From, string(m.Target), about})
+		}
+		c.table(rows, s.bold, s.dim)
+		if len(rows) > 0 {
+			c.printf("\nUse one with: nixplore module add FLAKE %s\n", v.Modules[0].From)
+		} else {
+			c.printf("Nothing found. Modules have to be in a release of one of your flakes, or of a public one.\n")
 		}
 	case app.FlakeResult:
 		c.flakeResult(v)
@@ -253,6 +274,9 @@ func (c *cli) print(v any) error {
 		}
 		c.findings(v.New)
 		c.problems(v.Flake, v.Problems, len(v.New))
+	case *app.UploadResult:
+		c.notes(v.Notes)
+		return c.print(v.EditResult)
 	case *app.VetResult:
 		for _, f := range v.Fixed {
 			c.printf("%s %s\n", s.green("✓"), f)
@@ -372,6 +396,8 @@ func (c *cli) print(v any) error {
 				state = "nixplore may create mirrors"
 			case x.Login != "":
 				state = "only for logging in"
+			case !x.Mirrors:
+				state = "not connected, only for logging in"
 			}
 			rows = append(rows, []string{string(x.Service), x.Login, state})
 		}
@@ -444,7 +470,7 @@ func (c *cli) print(v any) error {
 			flakes += fmt.Sprintf(" of %d", v.MostFlakes)
 		}
 		c.pairs("used in 24 hours", fmt.Sprintf("%.0f", v.Used)+of(v.Minutes, "minutes"), "each job", most, "jobs at the same time", count(v.Jobs), "jobs that wait or run", count(v.Waiting),
-			"images", fmt.Sprintf("%.0f", v.Stored)+of(v.StorageMiB, "MiB"), "images are kept", keep, "flakes", flakes, "builds run on", v.On)
+			"storage", fmt.Sprintf("%.0f", v.Stored)+of(v.StorageMiB, "MiB"), "images are kept", keep, "flakes", flakes, "builds run on", v.On)
 	case *app.Me:
 		git := v.GitName
 		if v.GitEmail != "" {
@@ -576,7 +602,7 @@ func (c *cli) packageView(v *app.PackageView) {
 		license += " (non-free, set allow_unfree in the flake)"
 	}
 	c.pairs("command", v.Program, "homepage", v.Homepage, "license", license, "platforms", strings.Join(v.Platforms, ", "),
-		"release", v.Release, "source", v.Source, "try it", v.Try)
+		"maintainers", strings.Join(v.Maintainers, ", "), "release", v.Release, "source", v.Source, "try it", v.Try)
 	if v.Broken {
 		c.printf("%s\n", s.red("This package is marked as broken."))
 	}
@@ -593,6 +619,23 @@ func (c *cli) packageView(v *app.PackageView) {
 			rows = append(rows, []string{o.Source, o.Path, oneLine(o.Description)})
 		}
 		c.table(rows, s.dim, s.bold)
+	}
+	for _, variant := range []bool{true, false} {
+		var rows [][]string
+		for _, x := range v.Related {
+			if x.Variant == variant {
+				rows = append(rows, []string{x.Attr, x.Version, oneLine(x.Description)})
+			}
+		}
+		if len(rows) == 0 {
+			continue
+		}
+		if variant {
+			c.section("Other builds and releases")
+		} else {
+			c.section("Similar packages")
+		}
+		c.table(rows, s.bold, s.dim)
 	}
 }
 
@@ -775,6 +818,11 @@ func (c *cli) findings(list []vet.Finding) {
 }
 
 func (c *cli) files(v *app.FilesResult) {
+	for i, f := range v.Files {
+		if f.Blob != "" {
+			v.Files[i].Content = fmt.Sprintf("(%.1f KB, not text; nixplore export writes it to a folder)", float64(f.Size)/1024)
+		}
+	}
 	if len(v.Files) == 1 {
 		c.printf("%s", v.Files[0].Content)
 		if !strings.HasSuffix(v.Files[0].Content, "\n") {
@@ -788,6 +836,9 @@ func (c *cli) files(v *app.FilesResult) {
 			continue
 		}
 		c.printf("%s\n%s", c.style.bold("── "+f.Path), f.Content)
+		if f.Blob != "" {
+			c.printf("\n")
+		}
 		if i < len(v.Files)-1 {
 			c.printf("\n")
 		}

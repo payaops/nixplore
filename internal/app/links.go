@@ -182,7 +182,7 @@ func (m *Machine) Script() string {
 // WriteArchive writes the files of the flake as a tar.gz archive.
 func (m *Machine) WriteArchive(ctx context.Context, w io.Writer) error {
 	if m.flake.Releases == 0 {
-		tree, err := Draft(m.flake)
+		tree, err := m.a.draft(m.flake)
 		if err != nil {
 			return err
 		}

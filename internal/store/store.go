@@ -105,6 +105,11 @@ CREATE TABLE servers(
 CREATE INDEX servers_user ON servers(user_id, id);
 `, `
 ALTER TABLE jobs ADD COLUMN request TEXT NOT NULL DEFAULT '';
+`, `
+CREATE TABLE blobs(
+  user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, hash TEXT NOT NULL, size INTEGER NOT NULL, used INTEGER NOT NULL,
+  PRIMARY KEY(user_id, hash)) WITHOUT ROWID;
+CREATE INDEX blobs_hash ON blobs(hash);
 `}
 
 // Open opens or creates the database. Tokens and keys in it are encrypted with

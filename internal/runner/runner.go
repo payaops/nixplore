@@ -38,6 +38,7 @@ type Machine struct {
 	Nix  *nix.Nix // runs there, with the same folders as here
 	conn *deploy.Conn
 	stop func()
+	env  []string // for every program
 }
 
 // NewMachine uses a machine that answers already. stop runs when the machine
@@ -78,7 +79,7 @@ func (m *Machine) exec(ctx context.Context, bin string, args []string, c nix.Com
 		b.WriteString("cd " + deploy.Quote(c.Dir) + " && ")
 	}
 	b.WriteString("exec env NO_COLOR=1 TERM=dumb " + deploy.Quote("PATH="+filepath.Dir(m.Nix.Bin)) + `:"$PATH"`)
-	for _, e := range c.Env {
+	for _, e := range append(m.env[:len(m.env):len(m.env)], c.Env...) {
 		b.WriteString(" " + deploy.Quote(e))
 	}
 	for _, a := range append([]string{bin}, args...) {

@@ -3,6 +3,15 @@
   {{range .Sources}}<a href="/options{{query "source" . "q" $.Q "release" $.Release}}"{{if eq $.Now .}} aria-current="page"{{end}}>{{icon (iconOf .)}} {{sourceTitle .}} options</a>{{end}}
 </nav>{{end}}
 
+{{define "search-help"}}<details class="small muted mb"><summary>More ways to search</summary><dl class="facts mt-sm">
+  <dt><code>={{.Name}}</code></dt><dd>{{if .Options}}Exactly this part of a path{{else}}Exactly this name{{end}}</dd>
+  <dt><code>^{{.Start}}</code></dt><dd>{{if .Options}}The path starts with it{{else}}The name starts with it{{end}}</dd>
+  <dt><code>{{.End}}$</code></dt><dd>{{if .Options}}The path ends with it{{else}}The name ends with it{{end}}</dd>
+  <dt><code>{{.Name}} !{{.Not}}</code></dt><dd>Without what contains the second word. It works with the others too: <code>!={{.Not}}</code></dd>
+  <dt><code>~{{.Typo}}</code></dt><dd>Names that are written in a similar way. Without a match that happens by itself.</dd>
+  <dt><code>&#34;{{.Phrase}}&#34;</code></dt><dd>These words next to each other</dd>
+  <dt><code>{{.Name}} | {{.Not}}</code></dt><dd>One or the other</dd></dl></details>{{end}}
+
 {{/* add-to: What, Name, Targets, Label */}}
 {{define "add-to"}}{{if .Targets}}<form method="post" action="/add" class="row wrap"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="name" value="{{.Name}}">
   <select name="to" aria-label="Where to add it" class="grow">{{range .Targets}}<option value="{{.Flake}} {{.Unit}}">{{flakeName .Flake}} · {{.Unit}}</option>{{end}}</select><button class="btn primary">{{icon "plus"}} {{.Label}}</button></form>

@@ -67,6 +67,7 @@ func New(a *app.App, cfg Config) (*Server, error) {
 		}
 	}
 	s.handle = s.routes()
+	a.Web = s
 	return s, nil
 }
 

@@ -10,6 +10,8 @@
   <div class="box"><div class="box-head"><h2>Add it to a configuration or shell</h2></div><div class="box-body">{{if .Me}}{{template "add-to" dict "What" "package" "Name" $p.Attr "Targets" .Data.Targets "Label" "Add"}}{{else}}<p class="muted"><a href="/login?next=/packages/{{$p.Attr}}">Log in</a> to add it to one of your flakes.</p>{{end}}</div></div>
   <div class="box"><div class="box-head"><h2>Try it without installing</h2></div><div class="box-body">{{template "cmd" $p.Try}}</div></div>
   {{if $p.Long}}<div class="box"><div class="box-head"><h2>About</h2></div><div class="box-body markdown">{{md $p.Long}}</div></div>{{end}}
+  {{range $variant := .Data.Kinds}}{{$any := false}}{{range $p.Related}}{{if eq .Variant $variant}}{{$any = true}}{{end}}{{end}}{{if $any}}<div class="box"><div class="box-head"><h2>{{if $variant}}Other builds and releases{{else}}Similar packages{{end}}</h2></div>
+    {{range $p.Related}}{{if eq .Variant $variant}}<a class="box-row link plain top" href="/packages/{{.Attr}}{{query "release" $.Data.Release}}"><div class="grow"><div class="row wrap"><b class="mono break">{{.Attr}}</b><span class="muted small">{{.Version}}</span></div><div class="muted">{{cut 160 .Description}}</div></div></a>{{end}}{{end}}</div>{{end}}{{end}}
 </div>
 <aside><dl class="facts">
   <dt>Release</dt><dd>nixpkgs {{$p.Release}}{{range .Data.Releases}}{{if ne . $p.Release}} · <a href="?release={{.}}">{{.}}</a>{{end}}{{end}}</dd>
@@ -18,6 +20,7 @@
   {{with $p.Homepage}}<dt>Homepage</dt><dd><a href="{{.}}" rel="noopener noreferrer" target="_blank">{{.}}</a></dd>{{end}}
   {{with $p.Changelog}}<dt>Changes</dt><dd><a href="{{.}}" rel="noopener noreferrer" target="_blank">Changelog</a></dd>{{end}}
   {{with $p.Source}}<dt>Recipe</dt><dd><a href="{{.}}" rel="noopener noreferrer" target="_blank">In nixpkgs</a></dd>{{end}}
-  {{with $p.Maintainers}}<dt>Maintainers</dt><dd>{{join . ", "}}</dd>{{end}}
+  {{if $p.People}}<dt>Maintainers</dt><dd>{{range $p.People}}<div>{{if .GitHub}}<a href="https://github.com/{{.GitHub}}" rel="noopener noreferrer" target="_blank"{{with .Name}} title="{{.}}"{{end}}>{{.GitHub}}</a>{{else}}{{.Name}}{{end}}{{with .Matrix}} · <a href="https://matrix.to/#/{{.}}" rel="noopener noreferrer" target="_blank" title="{{.}}">Matrix</a>{{end}}</div>{{end}}</dd>
+  {{else}}{{with $p.Maintainers}}<dt>Maintainers</dt><dd>{{join . ", "}}</dd>{{end}}{{end}}
   {{with $p.Platforms}}<dt>Platforms</dt><dd>{{range .}}<div class="mono">{{.}}</div>{{end}}</dd>{{end}}
 </dl></aside></div>{{end}}

@@ -20,9 +20,11 @@
 <section>
   <form action="/packages" class="row mb" role="search"><input class="grow" type="search" name="q" value="{{$q.Query}}" placeholder="Name, program or what it does" aria-label="Search packages" autofocus>
     <input type="hidden" name="release" value="{{$q.Release}}"><input type="hidden" name="category" value="{{$q.Category}}"><input type="hidden" name="collection" value="{{$q.Collection}}"><button class="btn">Search</button></form>
+  {{template "search-help" dict "Name" "firefox" "Start" "libre" "End" "-bin" "Not" "esr" "Typo" "fierfox" "Phrase" "web browser" "Options" false}}
   {{if .Data.Missing}}<div class="flash warn">{{icon "database"}}<p class="grow">{{upper .Data.Missing}}</p></div>{{else}}
   {{if .Data.Modules}}<div class="box"><div class="box-head"><h2 class="grow">Modules that set it up for you</h2></div>{{range .Data.Modules}}<a class="box-row link plain" href="/options/{{.Source}}/{{.Path}}{{query "release" $q.Release}}">{{icon (iconOf .Source) "muted"}}<div class="grow"><span class="mono strong break">{{.Path}}</span> <span class="muted">{{cut 120 (one .Description)}}</span></div><span class="label">{{sourceTitle .Source}}</span></a>{{end}}</div>{{end}}
   <div class="box"><div class="box-head"><h2>{{plural $r.Total "package" "packages"}}</h2><span class="muted small">in nixpkgs {{$r.Release}}</span></div>
+    {{if $r.Similar}}<div class="box-row muted"><p>Nothing is called <b class="break">{{$q.Query}}</b>. These names are similar:</p></div>{{end}}
     {{range $r.Packages}}<a class="box-row link plain top" href="/packages/{{.Attr}}{{query "release" $q.Release}}"><div class="grow"><div class="row wrap"><b class="mono">{{.Attr}}</b><span class="muted small">{{.Version}}</span>{{if not .Free}}<span class="label yellow">non-free</span>{{end}}{{if .Broken}}<span class="label red">broken</span>{{end}}</div><div class="muted">{{.Description}}</div></div></a>
     {{else}}<div class="box-row muted">No package matches. Try fewer or other words, or look at the <a href="/options?q={{$q.Query}}">options</a>.</div>{{end}}
   </div>{{template "pager" .Data.Pager}}{{end}}

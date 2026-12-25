@@ -88,7 +88,7 @@ func (b *remoteBackend) post(ctx context.Context, path string, in []byte) ([]byt
 		return nil, &app.Problem{Code: app.Unavailable, Message: fmt.Sprintf("the server at %s cannot be reached: %s", b.base, err)}
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
+	body, err := io.ReadAll(io.LimitReader(res.Body, 128<<20))
 	if err != nil {
 		return nil, err
 	}

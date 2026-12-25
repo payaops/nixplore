@@ -112,7 +112,7 @@ func (s *Server) packages(w http.ResponseWriter, r *http.Request) error {
 		// Modules that do the whole job are easier than a package.
 		var modules []catalog.Option
 		for _, src := range []string{"nixos", "home"} {
-			if m, err := run[catalog.OptionResult](s, r, "search_options", data{"query": q.Query, "source": src, "release": q.Release, "modules": true, "limit": 2}); err == nil {
+			if m, err := run[catalog.OptionResult](s, r, "search_options", data{"query": q.Query, "source": src, "release": q.Release, "modules": true, "limit": 2}); err == nil && m.Similar == res.Similar {
 				modules = append(modules, m.Options...)
 			}
 		}
@@ -130,7 +130,7 @@ func (s *Server) packagePage(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	v := s.view(w, r, p.Attr, data{"P": p, "Targets": s.targets(r, withPackages...), "Releases": s.releases(r, "packages")})
+	v := s.view(w, r, p.Attr, data{"P": p, "Kinds": []bool{true, false}, "Release": r.FormValue("release"), "Targets": s.targets(r, withPackages...), "Releases": s.releases(r, "packages")})
 	v.Nav = "packages"
 	s.page(w, http.StatusOK, "package", v)
 	return nil
@@ -268,6 +268,13 @@ func (s *Server) add(w http.ResponseWriter, r *http.Request) error {
 	to, name := "/"+flake, r.FormValue("name")
 	var changes []model.Change
 	switch r.FormValue("what") {
+	case "from":
+		res, err := run[*app.EditResult](s, r, "add_module", app.AddModuleRequest{Flake: flake, Unit: unit, From: name})
+		if err != nil {
+			return err
+		}
+		sayResult(w, res)
+		return leave(w, r, to+"/"+unit)
 	case "package":
 		changes = []model.Change{{Do: "add_packages", Unit: unit, Names: []string{name}}}
 		to += "/" + unit

@@ -263,10 +263,18 @@ type PackageInfo struct {
 	Changelog   string   `json:"changelog,omitempty"`
 	Licenses    []string `json:"licenses,omitempty"`
 	Maintainers []string `json:"maintainers,omitempty"`
+	People      []Person `json:"people,omitempty" jsonschema:"the maintainers, with the accounts where they can be reached"`
 	Position    string   `json:"position,omitempty" jsonschema:"file in nixpkgs"`
 	Broken      bool     `json:"broken,omitempty"`
 	Insecure    bool     `json:"insecure,omitempty"`
 	Problems    []string `json:"known_vulnerabilities,omitempty"`
+}
+
+// Person maintains a package.
+type Person struct {
+	Name   string `json:"name,omitempty"`
+	GitHub string `json:"github,omitempty"`
+	Matrix string `json:"matrix,omitempty"`
 }
 
 func platformMask(ps []string) int {

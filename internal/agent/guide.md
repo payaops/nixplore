@@ -64,6 +64,12 @@ An edit is a JSON list. `unit` may be left out when the flake has one unit.
   `config` and `inputs` are in scope.
 - Names such as `disko#default` mean "from the input disko". Inputs of
   well-known projects are added on their own.
+- Files that are not text, such as pictures, are uploaded with the operation
+  `upload_file`: into the repository, to a path of a unit, or as the value of an
+  option. It can also unpack .zip and .tar.gz archives.
+- Modules and packages of other flakes on this server are found with
+  `search_modules` and added with `add_module`, which also adds the input. The
+  other flake needs a release, and has to be public or shared by its secret link.
 - `priority` is `default` or `force`, for `lib.mkDefault` and `lib.mkForce`.
 - There are also `remove_packages`, `remove_imports`, `add_overlays`,
   `remove_overlays`, `delete_file`, `add_unit`, `remove_unit`, `rename_unit` and
@@ -78,6 +84,13 @@ While a job is `queued`, `queue` says what it waits for. Images do not stay
 forever: the result of the job has `expires`, and `deleted` afterwards.
 `watch_changes` does the same for edits, releases and jobs of a flake. Use it
 when a person works on the same flake.
+
+## Searching
+
+The searches of packages and options look for words, and suggest similar names
+when nothing matches. They also understand `=name` (exactly), `^start`, `end$`,
+`!without`, `~similar`, `"a phrase"` and `|` between alternatives, such as
+`=git | =mercurial` or `^services.nginx !virtualHosts`.
 
 ## Errors
 

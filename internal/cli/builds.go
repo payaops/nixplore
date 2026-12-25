@@ -36,7 +36,7 @@ func (o *buildOptions) flags(f *pflag.FlagSet) {
 		{&o.limits.JobMinutes, "limit-job-minutes", "minutes until a job is stopped", p.JobMinutes},
 		{&o.limits.Jobs, "limit-jobs", "jobs of an account that run at the same time", p.Jobs},
 		{&o.limits.Waiting, "limit-waiting", "jobs of an account that wait or run", p.Waiting},
-		{&o.limits.StorageMiB, "limit-storage", "MiB of images that each account can keep", p.StorageMiB},
+		{&o.limits.StorageMiB, "limit-storage", "MiB of flakes, uploads and images that each account can keep", p.StorageMiB},
 		{&o.limits.KeepDays, "keep-days", "days until images are deleted", p.KeepDays},
 		{&o.limits.Flakes, "limit-flakes", "flakes that each account can have", p.Flakes},
 	} {

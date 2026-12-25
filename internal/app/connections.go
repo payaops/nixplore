@@ -14,7 +14,7 @@ import (
 
 func init() {
 	register(Op{Name: "list_connections", Title: "List connected accounts", Group: "Accounts", Use: "account connections", Account: true, Idempotent: true,
-		Description: "Lists your accounts at GitHub, GitLab and Codeberg that nixplore may push releases to."}, (*App).ListConnections)
+		Description: "Lists your accounts at GitHub, GitLab and Codeberg that nixplore may push releases to, and those at other services that you log in with."}, (*App).ListConnections)
 	register(Op{Name: "connect_account", Title: "Connect an account at GitHub, GitLab or Codeberg", Group: "Accounts", Use: "account connect SERVICE", Scope: store.WriteScope, Account: true, Open: true,
 		Description: "Connects your account at a service with an access token from there, so that nixplore can create repositories in it and push releases. " +
 			"On the website it also works without a token, when the administrator has set that up."}, (*App).ConnectAccount)
@@ -30,12 +30,13 @@ type Connection struct {
 	Service hosting.ID `json:"service"`
 	Title   string     `json:"title"`
 	Login   string     `json:"login,omitempty" jsonschema:"name of the account there, empty when none is connected"`
+	Mirrors bool       `json:"mirrors" jsonschema:"the service has repositories; the others are only for logging in"`
 	Push    bool       `json:"push" jsonschema:"nixplore may create repositories and push"`
 	SignIn  bool       `json:"sign_in,omitempty" jsonschema:"the account can be used to log in to nixplore"`
 	Web     bool       `json:"web,omitempty" jsonschema:"it can be connected on the website without a token"`
 
-	TokenPage   string `json:"token_page" jsonschema:"where to create an access token"`
-	TokenRights string `json:"token_rights" jsonschema:"what the token has to allow"`
+	TokenPage   string `json:"token_page,omitempty" jsonschema:"where to create an access token"`
+	TokenRights string `json:"token_rights,omitempty" jsonschema:"what the token has to allow"`
 }
 
 // ConnectionList has an entry for every service.
@@ -43,18 +44,28 @@ type ConnectionList struct {
 	Connections []Connection `json:"connections"`
 }
 
-func (a *App) service(id hosting.ID) (*hosting.Service, error) {
+func (a *App) anyService(id hosting.ID) (*hosting.Service, error) {
+	var all []string
 	for _, s := range a.Hosting {
 		if s.ID == id {
 			return s, nil
 		}
+		all = append(all, string(s.ID))
+	}
+	return nil, &Problem{Code: Invalid, Message: "the service has to be one of: " + strings.Join(all, ", "), Fields: map[string]string{"service": "one of: " + strings.Join(all, ", ")}}
+}
+
+// service finds a service with repositories.
+func (a *App) service(id hosting.ID) (*hosting.Service, error) {
+	if s, err := a.anyService(id); err == nil && s.Repos {
+		return s, nil
 	}
 	return nil, &Problem{Code: Invalid, Message: "the service has to be github, gitlab or codeberg", Fields: map[string]string{"service": "github, gitlab or codeberg"}}
 }
 
 func (a *App) connection(s *hosting.Service, c store.Connection) Connection {
 	_, web := a.Clients[s.ID]
-	return Connection{Service: s.ID, Title: s.Title, Login: c.Login, Push: c.Token != "", SignIn: c.SignIn, Web: web, TokenPage: s.TokenPage, TokenRights: s.TokenRights}
+	return Connection{Service: s.ID, Title: s.Title, Login: c.Login, Mirrors: s.Repos, Push: c.Token != "", SignIn: c.SignIn, Web: web, TokenPage: s.TokenPage, TokenRights: s.TokenRights}
 }
 
 // ListConnections lists the connected accounts.
@@ -68,6 +79,9 @@ func (a *App) ListConnections(ctx context.Context, _ none) (*ConnectionList, err
 		c := store.Connection{}
 		if i := slices.IndexFunc(have, func(c store.Connection) bool { return c.Service == string(s.ID) }); i >= 0 {
 			c = have[i]
+		}
+		if !s.Repos && !a.CanSignIn(s.ID) && c.Login == "" {
+			continue // of no use here
 		}
 		out.Connections = append(out.Connections, a.connection(s, c))
 	}
@@ -123,7 +137,10 @@ func (a *App) ConnectWith(ctx context.Context, id hosting.ID, redirect, code, ve
 	if err != nil {
 		return nil, err
 	}
-	c := store.Connection{Service: string(id), Subject: who.ID, Login: who.Login, Token: t.Access, Refresh: t.Refresh, Expires: t.Expires, SignIn: id == hosting.GitHub}
+	c := store.Connection{Service: string(id), Subject: who.ID, Login: who.Login, Token: t.Access, Refresh: t.Refresh, Expires: t.Expires, SignIn: s.Login}
+	if !s.Repos {
+		c.Token, c.Refresh, c.Expires = "", "", time.Time{} // it has done its work
+	}
 	a.renewing.Lock() // a renewal must not put the old token back
 	defer a.renewing.Unlock()
 	if err := a.Store.Connect(ctx, x.User.ID, c); errors.Is(err, store.ErrExists) {
@@ -137,7 +154,7 @@ func (a *App) ConnectWith(ctx context.Context, id hosting.ID, redirect, code, ve
 
 // identify finishes a login at a service.
 func (a *App) identify(ctx context.Context, id hosting.ID, redirect, code, verifier string) (*hosting.Service, hosting.Token, hosting.Account, error) {
-	s, err := a.service(id)
+	s, err := a.anyService(id)
 	if err != nil {
 		return nil, hosting.Token{}, hosting.Account{}, err
 	}
@@ -151,12 +168,12 @@ func (a *App) identify(ctx context.Context, id hosting.ID, redirect, code, verif
 
 // ServiceRef names a service.
 type ServiceRef struct {
-	Service hosting.ID `json:"service" jsonschema:"github, gitlab or codeberg"`
+	Service string `json:"service" jsonschema:"github, gitlab, codeberg, google or microsoft"`
 }
 
 // DisconnectAccount forgets a connected account.
 func (a *App) DisconnectAccount(ctx context.Context, in ServiceRef) (Done, error) {
-	s, err := a.service(in.Service)
+	s, err := a.anyService(hosting.ID(in.Service))
 	if err != nil {
 		return Done{}, err
 	}
@@ -167,12 +184,23 @@ func (a *App) DisconnectAccount(ctx context.Context, in ServiceRef) (Done, error
 	} else if err != nil {
 		return Done{}, err
 	}
-	if a.Accounts && c.SignIn && u.Password == "" && (u.Email == "" || a.Mail == nil) {
+	all, err := a.Store.Connections(ctx, u.ID)
+	if err != nil {
+		return Done{}, err
+	}
+	another := slices.ContainsFunc(all, func(x store.Connection) bool {
+		return x.SignIn && x.Service != c.Service && a.CanSignIn(hosting.ID(x.Service))
+	})
+	if a.Accounts && c.SignIn && !another && u.Password == "" && (u.Email == "" || a.Mail == nil) {
 		return Done{}, problem(Rejected, "%s is the only way to log in to your account; set a password first", s.Title)
 	}
 	a.renewing.Lock()
 	defer a.renewing.Unlock()
-	return Done{"Disconnected " + c.Login + " at " + s.Title}, a.Store.Disconnect(ctx, u.ID, c.Service)
+	done := "Disconnected " + c.Login + " at " + s.Title
+	if c.Token != "" {
+		done += ". Repositories that were made there stay, but get no new releases"
+	}
+	return Done{done}, a.Store.Disconnect(ctx, u.ID, c.Service)
 }
 
 // refused explains errors of a service.

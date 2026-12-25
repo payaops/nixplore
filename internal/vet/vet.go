@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -73,6 +75,7 @@ func Run(ctx context.Context, cat *catalog.Catalog, f *model.Flake) []Finding {
 	for _, u := range f.Units {
 		c.packages(u)
 		if u.Kind.HasOptions() {
+			c.files(u)
 			c.options(u)
 		}
 		switch u.Kind {
@@ -387,6 +390,32 @@ func foreign(u *model.Unit) bool {
 	return slices.ContainsFunc(u.Imports, func(r string) bool {
 		return !strings.HasPrefix(r, "nixos-hardware")
 	})
+}
+
+// fileRef is Nix code that only names a file of the flake.
+var fileRef = regexp.MustCompile(`^(?:"\$\{)?(\.\.?/[A-Za-z0-9._+/-]+)(?:\}")?$`)
+
+// files looks for options with a file that somebody has removed. Files next to
+// the code of units may be generated, so it leaves them out.
+func (c *checker) files(u *model.Unit) {
+	for _, o := range u.Options {
+		var raw map[string]any
+		if json.Unmarshal(o.Value, &raw) != nil {
+			continue
+		}
+		code, _ := raw[nixexpr.RawKey].(string)
+		m := fileRef.FindStringSubmatch(strings.TrimSpace(code))
+		if m == nil {
+			continue
+		}
+		at := path.Join(gen.Dir(u), m[1])
+		if strings.HasPrefix(at, "../") || slices.ContainsFunc(c.f.Units, func(x *model.Unit) bool { return at == gen.Dir(x) || strings.HasPrefix(at, gen.Dir(x)+"/") }) ||
+			slices.ContainsFunc(c.f.Files, func(f model.File) bool { return f.Path == at || strings.HasPrefix(f.Path, at+"/") }) {
+			continue
+		}
+		c.add(Finding{Severity: Error, Code: "file-missing", Unit: u.Ref(), Where: o.Path, Message: fmt.Sprintf("%s uses the file %s, but the flake has no such file. Upload it again or change the option.", o.Path, at),
+			Fixes: []Fix{change("Remove the option", model.Change{Do: "unset_option", Unit: u.Ref(), Path: o.Path})}})
+	}
 }
 
 func (c *checker) options(u *model.Unit) {

@@ -122,6 +122,9 @@ func (a *App) CreateRelease(ctx context.Context, in ReleaseRequest) (*JobView, e
 	if in.Until == LevelVet {
 		p.level = LevelCode // a release needs files
 	}
+	if err := a.room(ctx, documentSize(f.Doc)); err != nil {
+		return nil, err
+	}
 	mirrors, err := a.Store.Mirrors(ctx, f.ID)
 	if err != nil {
 		return nil, err
@@ -165,7 +168,7 @@ func (a *App) commit(ctx context.Context, p *pipeline, in ReleaseRequest) (store
 	if err != nil {
 		return store.Release{}, err
 	}
-	tree, err := Draft(p.f)
+	tree, err := a.draft(p.f)
 	if err != nil {
 		return store.Release{}, err
 	}

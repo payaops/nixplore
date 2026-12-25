@@ -13,12 +13,12 @@
       <button class="btn primary">Create the flake</button>
     </div>
   </form>
-  <form class="box" id="import" method="post" action="/new/import">
+  <form class="box" id="import" method="post" action="/new/import" enctype="multipart/form-data">
     <div class="box-head"><h2>Import what you have</h2></div>
     <div class="box-body">
       <p class="muted">Takes a repository that nixplore made, or wraps an existing <code>configuration.nix</code>, <code>home.nix</code> or flake.</p>
       <div class="field"><label for="address">Git repository</label><input class="block" id="address" name="address" placeholder="https://github.com/you/dotfiles"></div>
-      <div class="field"><label for="folder">Or a folder on this computer</label><input id="folder" type="file" webkitdirectory multiple data-folder="folder-files"><input type="hidden" name="files" id="folder-files"><div class="hint">Only text files up to 1 MB are read. Passwords in them would become part of the flake.</div></div>
+      <div class="field"><label for="folder">Or a folder on this computer</label><input id="folder" type="file" webkitdirectory multiple data-folder="folder-files"><input type="hidden" name="files" id="folder-files"><div class="hint">Text files up to 1 MB and others up to 8 MB are read. Passwords in them would become part of the flake.</div></div>
       <div class="cols half">
         <div class="field"><label for="import-name">Name</label><input class="block" id="import-name" name="name" placeholder="From the repository" autocapitalize="none"></div>
         <div class="field"><label for="host">Name of the machine</label><input class="block" id="host" name="host" placeholder="nixos" autocapitalize="none"></div>

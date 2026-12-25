@@ -2,7 +2,7 @@
   <h1 class="center">Log in to nixplore</h1>
   {{if .Accounts}}
   {{with .Data.Error}}<div class="flash error" role="alert">{{icon "alert"}}<p class="grow">{{upper .}}</p></div>{{end}}
-  {{if .Data.GitHub}}<a class="btn block" href="/login/github?next={{.Data.Next}}" hx-boost="false">{{icon "mark-github"}} Continue with GitHub</a>{{end}}
+  {{range .Data.Services}}<a class="btn block" href="/login/{{.ID}}?next={{$.Data.Next}}" hx-boost="false">{{if eq (print .ID) "github"}}{{icon "mark-github"}}{{else}}{{icon "sign-in"}}{{end}} Continue with {{.Title}}</a>{{end}}
   {{if .Data.Mail}}<form class="box box-body" method="post" action="/login/email" hx-boost="false">
     <input type="hidden" name="next" value="{{.Data.Next}}">
     <div class="field"><label for="email">Email</label><input class="block" id="email" type="email" name="email" value="{{.Data.Email}}" autocomplete="email" required><div class="hint">You get a link that logs you in, without a password.</div></div>
@@ -14,7 +14,7 @@
     <div class="field"><label for="password">Password</label><input class="block" id="password" type="password" name="password" autocomplete="current-password" required></div>
     <button class="btn primary block">Log in</button>
   </form>
-  <p class="muted small center">{{if .Data.SignUp}}New here? {{if and .Data.GitHub .Data.Mail}}Continue with GitHub or your email address{{else if .Data.GitHub}}Continue with GitHub{{else}}Enter your email address{{end}}, that creates an account.{{else}}Accounts are created by the administrator of this server.{{end}}</p>
+  <p class="muted small center">{{if .Data.SignUp}}New here? Continue with {{.Data.SignUp}}, that creates an account.{{else}}Accounts are created by the administrator of this server.{{end}}</p>
   {{else}}
   <div class="box box-body">
     <p>This server belongs to one person and has no passwords. To log in on the computer it runs on, open a terminal and enter:</p>

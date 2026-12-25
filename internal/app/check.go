@@ -585,7 +585,7 @@ func (p *pipeline) code(ctx context.Context, log func(string)) (string, error) {
 	tree := p.files
 	if p.release == nil {
 		var err error
-		if tree, err = Draft(p.f); err != nil {
+		if tree, err = p.a.draft(p.f); err != nil {
 			return "", err
 		}
 	}
@@ -773,7 +773,7 @@ func (p *pipeline) change(ctx context.Context, c model.Change, summary string) e
 	for i, u := range p.units { // they belonged to the old document
 		p.units[i] = mine.Unit(u.Kind, u.Name)
 	}
-	tree, err := Draft(p.f)
+	tree, err := p.a.draft(p.f)
 	if err != nil {
 		return err
 	}
@@ -965,7 +965,7 @@ func (a *App) UpdateLock(ctx context.Context, in LockRequest) (*JobView, error) 
 			return nil, err
 		}
 		err := r.Do(ctx, "update", func(log func(string)) (string, error) {
-			tree, err := Draft(p.f)
+			tree, err := p.a.draft(p.f)
 			if err == nil {
 				err = p.workspace(ctx, tree)
 			}

@@ -3,6 +3,9 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -42,7 +45,27 @@ func fields(t reflect.Type) []field {
 	return out
 }
 
-var answersType = reflect.TypeFor[wizard.Answers]()
+var (
+	answersType = reflect.TypeFor[wizard.Answers]()
+	bytesType   = reflect.TypeFor[[]byte]()
+)
+
+// upload reads a file that is sent as it is, whatever is in it.
+func (c *cli) upload(name string) ([]byte, error) {
+	if name == "-" {
+		return io.ReadAll(io.LimitReader(c.in, app.MaxFile+1))
+	}
+	st, err := os.Stat(name)
+	switch {
+	case err != nil:
+		return nil, err
+	case st.IsDir():
+		return nil, &app.Problem{Code: app.Invalid, Message: name + " is a folder. Pack it into an archive first and use --unpack"}
+	case st.Size() > app.MaxFile:
+		return nil, &app.Problem{Code: app.Invalid, Message: fmt.Sprintf("%s is larger than %d MB", name, app.MaxFile>>20)}
+	}
+	return os.ReadFile(name)
+}
 
 // flags adds an option for every parameter that is not part of the command
 // itself. The returned function collects everything that was given.
@@ -118,7 +141,7 @@ func (c *cli) flags(set *pflag.FlagSet, o *app.Op, params []string) func(args []
 		case k == reflect.Bool:
 			v := set.Bool(flag, false, help)
 			add(f.name, func() (any, error) { return *v, nil })
-		case k == reflect.Int || k == reflect.Int64:
+		case k == reflect.Int || k == reflect.Int64 || k == reflect.Pointer && f.typ.Elem().Kind() == reflect.Int:
 			v := set.Int(flag, 0, help)
 			add(f.name, func() (any, error) { return *v, nil })
 		case k == reflect.Slice && f.typ.Elem().Kind() == reflect.String:
@@ -154,6 +177,15 @@ func (c *cli) flags(set *pflag.FlagSet, o *app.Op, params []string) func(args []
 			name := strings.ToLower(strings.Trim(p, "[]."))
 			list := types[name].Kind() == reflect.Slice
 			switch many := strings.HasSuffix(p, "...]"); {
+			case types[name] == bytesType:
+				data, err := c.upload(args[i])
+				if err != nil {
+					return nil, err
+				}
+				in[name] = data
+				if types["name"] != nil && args[i] != "-" {
+					in["name"] = filepath.Base(args[i]) // --name wins
+				}
 			case many && list:
 				in[name] = args[i:]
 			case many:
@@ -246,7 +278,7 @@ func (c *cli) complete(params []string) cobra.CompletionFunc {
 			return out, none
 		case "VISIBILITY":
 			return []string{"private", "unlisted", "public"}, none
-		case "ADDRESS", "DIR":
+		case "ADDRESS", "DIR", "FILE":
 			return nil, cobra.ShellCompDirectiveDefault
 		}
 		return nil, none
