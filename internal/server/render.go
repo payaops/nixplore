@@ -396,6 +396,12 @@ var helpers = template.FuncMap{
 		}
 		return fmt.Sprintf("%d %s", n, many)
 	},
+	"bytes": func(n int64) string {
+		if n < 1<<20 {
+			return fmt.Sprintf("%.1f KB", float64(n)/(1<<10))
+		}
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	},
 	"seconds": func(f float64) string {
 		switch {
 		case f <= 0:

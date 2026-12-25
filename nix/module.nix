@@ -103,8 +103,8 @@ in
 
     signUp = lib.mkEnableOption "" // {
       description = ''
-        Whether everybody can create an account, by email or with GitHub.
-        Otherwise an administrator creates the accounts.
+        Whether everybody can create an account, by email or with
+        GitHub, Google or Microsoft. Otherwise an administrator creates the accounts.
       '';
     };
 
@@ -148,14 +148,20 @@ in
       };
     };
 
-    clients = lib.genAttrs [ "github" "gitlab" "codeberg" ] (
+    clients = lib.genAttrs [ "github" "gitlab" "codeberg" "google" "microsoft" ] (
       name:
       lib.mkOption {
         default = null;
         description = ''
           OAuth application at ${name}, with the callback address
-          `''${url}/login/${name}/callback`. People connect their account with it
-          to create mirrors${lib.optionalString (name == "github") ", and log in with it"}.
+          `''${url}/login/${name}/callback`. People ${
+            {
+              github = "connect their account with it to create mirrors, and log in with it";
+              google = "log in with it";
+              microsoft = "log in with it";
+            }
+            .${name} or "connect their account with it to create mirrors"
+          }.
         '';
         type = lib.types.nullOr (
           lib.types.submodule {
@@ -291,7 +297,7 @@ in
             public = 5;
           };
           storage = {
-            what = "MiB of images that each account can keep.";
+            what = "MiB of flakes, uploads and images that each account can keep.";
             public = 10240;
           };
           keepDays = {
@@ -318,8 +324,14 @@ in
         message = "services.nixplore.mail.server needs services.nixplore.url and services.nixplore.mail.from.";
       }
       {
-        assertion = cfg.signUp -> cfg.mail.server != null || cfg.clients.github != null;
-        message = "services.nixplore.signUp needs services.nixplore.mail.server or services.nixplore.clients.github.";
+        assertion =
+          cfg.signUp
+          ->
+            cfg.mail.server != null
+            || cfg.clients.github != null
+            || cfg.clients.google != null
+            || cfg.clients.microsoft != null;
+        message = "services.nixplore.signUp needs services.nixplore.mail.server, or services.nixplore.clients for github, google or microsoft.";
       }
       {
         assertion = cfg.signUp && cfg.signUpRole == "builder" -> cfg.builds.on != "here";

@@ -17,11 +17,11 @@ import (
 
 func init() {
 	register(Op{Name: "search_packages", Title: "Search packages", Group: "Search", Use: "search [QUERY...]", Idempotent: true,
-		Description: "Finds packages in nixpkgs by name, command or description, best match first. Use the attr of a result to add the package to a flake."}, (*App).SearchPackages)
+		Description: "Finds packages in nixpkgs by name, command or description, best match first. Besides words it understands " + catalog.Operators + ". Use the attr of a result to add the package to a flake."}, (*App).SearchPackages)
 	register(Op{Name: "get_package", Title: "Show a package", Group: "Search", Use: "package ATTR", Idempotent: true,
 		Description: "Shows the details of a package, and the options that configure it. Enabling such an option is usually better than only installing the package."}, (*App).GetPackage)
 	register(Op{Name: "search_options", Title: "Search options", Group: "Search", Use: "options [QUERY...]", Idempotent: true,
-		Description: "Finds configuration options of NixOS, Home Manager, nix-darwin or system-manager by path or description."}, (*App).SearchOptions)
+		Description: "Finds configuration options of NixOS, Home Manager, nix-darwin or system-manager by path or description. Besides words it understands " + catalog.Operators + ", where a name is a part of the path for = and the whole path for ^ and $."}, (*App).SearchOptions)
 	register(Op{Name: "get_option", Title: "Show an option", Group: "Search", Use: "option [PATH]", Idempotent: true,
 		Description: "Shows the documentation of an option, and what is below a path such as services.nginx. An empty path lists the top level."}, (*App).GetOption)
 	register(Op{Name: "search_hardware", Title: "Search hardware profiles", Group: "Search", Use: "hardware [QUERY...]", Idempotent: true,
@@ -50,6 +50,9 @@ func indexOf(s string) string {
 func (a *App) SearchPackages(ctx context.Context, q catalog.PackageQuery) (catalog.PackageResult, error) {
 	q.Release = a.Catalog.Resolve(ctx, "packages", indexOf(q.Release))
 	r, err := a.Catalog.SearchPackages(ctx, q)
+	if errors.Is(err, catalog.ErrQuery) {
+		return r, problem(Invalid, "%s, leave some out", err)
+	}
 	if err == nil && r.Total == 0 && !a.Catalog.Has(ctx, "packages", q.Release) {
 		return r, problem(Unavailable, "the search index is empty, fill it with: nixplore index sync")
 	}
@@ -65,10 +68,11 @@ type PackageRef struct {
 // PackageView is everything known about a package.
 type PackageView struct {
 	catalog.Package
-	Release string           `json:"release"`
-	Source  string           `json:"source_url,omitempty"`
-	Modules []catalog.Option `json:"modules,omitempty" jsonschema:"options that set this package up; prefer them to only installing it"`
-	Try     string           `json:"try" jsonschema:"command that runs the package without installing it"`
+	Release string            `json:"release"`
+	Source  string            `json:"source_url,omitempty"`
+	Modules []catalog.Option  `json:"modules,omitempty" jsonschema:"options that set this package up; prefer them to only installing it"`
+	Related []catalog.Related `json:"related,omitempty" jsonschema:"other builds of this program, and packages with the same purpose"`
+	Try     string            `json:"try" jsonschema:"command that runs the package without installing it"`
 }
 
 // GetPackage shows a package.
@@ -94,6 +98,9 @@ func (a *App) GetPackage(ctx context.Context, in PackageRef) (*PackageView, erro
 			v.Modules = append(v.Modules, m...)
 		}
 	}
+	if v.Related, err = a.Catalog.Related(ctx, rel, p, 9); err != nil {
+		return nil, err
+	}
 	return v, nil
 }
 
@@ -107,6 +114,9 @@ func (a *App) SearchOptions(ctx context.Context, q catalog.OptionQuery) (catalog
 	}
 	q.Release = a.Catalog.Resolve(ctx, q.Source, indexOf(q.Release))
 	r, err := a.Catalog.SearchOptions(ctx, q)
+	if errors.Is(err, catalog.ErrQuery) {
+		return r, problem(Invalid, "%s, leave some out", err)
+	}
 	if err == nil && r.Total == 0 && !a.Catalog.Has(ctx, q.Source, q.Release) {
 		return r, problem(Unavailable, "the options of %s are not indexed yet, fetch them with: nixplore index sync", catalog.SourceTitle(q.Source))
 	}

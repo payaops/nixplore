@@ -31,6 +31,10 @@ nixplore option services.nginx.virtualHosts.<name>.root --json
 nixplore set web services.openssh.enable true --json
 nixplore add web htop ripgrep --unit nixos/web --json
 nixplore edit web --changes @changes.json --json
+nixplore search 'browser !firefox' --json
+nixplore file upload web logo.png --unit nixos/web --option services.nextcloud.settings.logo --json
+nixplore module search nextcloud --json
+nixplore module add web sam/tools#backup --unit nixos/web --json
 nixplore vet web --json
 nixplore validate web --json
 nixplore release create web --notes "Add Nextcloud" --json

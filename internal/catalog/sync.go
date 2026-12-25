@@ -266,6 +266,7 @@ type rawMeta struct {
 	Maintainers     []struct {
 		Name   string `json:"name"`
 		Github string `json:"github"`
+		Matrix string `json:"matrix"`
 	} `json:"maintainers"`
 	Platforms            []json.RawMessage `json:"platforms"`
 	BadPlatforms         []json.RawMessage `json:"badPlatforms"`
@@ -375,6 +376,11 @@ func firstString(raw json.RawMessage) string {
 	return ""
 }
 
+var (
+	githubName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
+	matrixName = regexp.MustCompile(`^@[^\s:/?#]+:[A-Za-z0-9.-]+(:\d+)?$`)
+)
+
 func convertPackage(attr string, r rawPackage) Package {
 	m := r.Meta
 	p := Package{Attr: attr, Name: r.Pname, Version: r.Version, Description: strings.TrimSpace(m.Description), Program: m.MainProgram, Free: true}
@@ -424,6 +430,14 @@ func convertPackage(attr string, r rawPackage) Package {
 		}
 		if n != "" {
 			p.Maintainers = append(p.Maintainers, n)
+			who := Person{Name: x.Name}
+			if githubName.MatchString(x.Github) {
+				who.GitHub = x.Github
+			}
+			if matrixName.MatchString(x.Matrix) {
+				who.Matrix = x.Matrix
+			}
+			p.People = append(p.People, who)
 		}
 	}
 	if len(m.Platforms) == 0 {

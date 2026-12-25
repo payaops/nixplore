@@ -85,6 +85,11 @@ func TestFindings(t *testing.T) {
 		}},
 		{"missing input", "input-missing", true, func(_ *model.Flake, u *model.Unit) { u.Packages = []string{"nope#default"} }},
 		{"missing file", "file-missing", false, func(_ *model.Flake, u *model.Unit) { u.Imports = []string{"./extra.nix"} }},
+		{"missing file of an option", "file-missing", false, func(f *model.Flake, u *model.Unit) {
+			f.Files = []model.File{{Path: "assets/here.png", Content: "x"}}
+			u.Set("environment.etc.a.source", map[string]string{"$nix": "../../assets/here.png"})
+			u.Set("environment.etc.b.source", map[string]string{"$nix": "../../assets/gone.png"})
+		}},
 		{"broken file", "file-syntax", true, func(f *model.Flake, _ *model.Unit) {
 			f.Files = []model.File{{Path: "notes.txt", Content: "}"}, {Path: "mine.nix", Content: "{ a = 1;"}}
 		}},

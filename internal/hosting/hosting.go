@@ -1,5 +1,6 @@
 // Package hosting talks to GitHub, GitLab and Codeberg on behalf of a person:
-// it lets them log in there, and creates repositories in their account.
+// it lets them log in there, and creates repositories in their account. With
+// Google and Microsoft it only lets them log in.
 package hosting
 
 import (
@@ -24,17 +25,23 @@ type ID string
 
 // The services.
 const (
-	GitHub   ID = "github"
-	GitLab   ID = "gitlab"
-	Codeberg ID = "codeberg"
+	GitHub    ID = "github"
+	GitLab    ID = "gitlab"
+	Codeberg  ID = "codeberg"
+	Google    ID = "google"
+	Microsoft ID = "microsoft"
 )
 
-// Service is a website with git repositories.
+// Service is a website where people have accounts.
 type Service struct {
 	ID    ID
 	Title string
 	Web   string // address of the website
 	API   string
+	// Tokens is the address that gives out tokens, when it is not the website.
+	Tokens string
+	Repos  bool // it has git repositories
+	Login  bool // people can log in to nixplore with their account there
 	// TokenPage is where a person creates an access token, and TokenRights is
 	// what the token needs.
 	TokenPage   string
@@ -52,19 +59,25 @@ type Service struct {
 // Services lists all services.
 func Services() []*Service {
 	return []*Service{
-		{ID: GitHub, Title: "GitHub", Web: "https://github.com", API: "https://api.github.com",
+		{ID: GitHub, Title: "GitHub", Web: "https://github.com", API: "https://api.github.com", Repos: true, Login: true,
 			TokenPage: "https://github.com/settings/tokens/new?scopes=repo&description=nixplore", TokenRights: "the scope repo",
 			Apps:      "https://github.com/settings/developers",
 			authorize: "/login/oauth/authorize", token: "/login/oauth/access_token", identify: "read:user user:email", mirror: "repo", user: "x-access-token"},
-		{ID: GitLab, Title: "GitLab", Web: "https://gitlab.com", API: "https://gitlab.com/api/v4",
+		{ID: GitLab, Title: "GitLab", Web: "https://gitlab.com", API: "https://gitlab.com/api/v4", Repos: true,
 			TokenPage: "https://gitlab.com/-/user_settings/personal_access_tokens?name=nixplore&scopes=api", TokenRights: "the scope api",
 			Apps:      "https://gitlab.com/-/user_settings/applications",
 			authorize: "/oauth/authorize", token: "/oauth/token", identify: "read_user", mirror: "api", user: "oauth2"},
 		// Codeberg has no scopes, a login gives access to the whole account.
-		{ID: Codeberg, Title: "Codeberg", Web: "https://codeberg.org", API: "https://codeberg.org/api/v1",
+		{ID: Codeberg, Title: "Codeberg", Web: "https://codeberg.org", API: "https://codeberg.org/api/v1", Repos: true,
 			TokenPage: "https://codeberg.org/user/settings/applications", TokenRights: "the permissions repository and user, both read and write",
 			Apps:      "https://codeberg.org/user/settings/applications",
 			authorize: "/login/oauth/authorize", token: "/login/oauth/access_token"},
+		{ID: Google, Title: "Google", Web: "https://accounts.google.com", API: "https://openidconnect.googleapis.com/v1", Tokens: "https://oauth2.googleapis.com", Login: true,
+			Apps:      "https://console.cloud.google.com/apis/credentials",
+			authorize: "/o/oauth2/v2/auth", token: "/token", identify: "openid email profile"},
+		{ID: Microsoft, Title: "Microsoft", Web: "https://login.microsoftonline.com", API: "https://graph.microsoft.com/oidc", Login: true,
+			Apps:      "https://entra.microsoft.com",
+			authorize: "/common/oauth2/v2.0/authorize", token: "/common/oauth2/v2.0/token", identify: "openid email profile"},
 	}
 }
 
@@ -96,8 +109,11 @@ func (s *Service) AuthorizeURL(c Client, redirect, state, verifier string, push 
 	q := url.Values{"client_id": {c.ID}, "redirect_uri": {redirect}, "response_type": {"code"}, "state": {state},
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"}}
 	scope := s.identify
-	if push {
+	if push && s.Repos {
 		scope = s.mirror
+	}
+	if !s.Repos {
+		q.Set("prompt", "select_account") // many people have several
 	}
 	if scope != "" {
 		q.Set("scope", scope)
@@ -118,7 +134,11 @@ func (s *Service) Renew(ctx context.Context, c Client, refresh string) (Token, e
 func (s *Service) grant(ctx context.Context, c Client, form url.Values) (Token, error) {
 	form.Set("client_id", c.ID)
 	form.Set("client_secret", c.Secret)
-	r, err := http.NewRequestWithContext(ctx, http.MethodPost, s.Web+s.token, strings.NewReader(form.Encode()))
+	host := s.Tokens
+	if host == "" {
+		host = s.Web
+	}
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, host+s.token, strings.NewReader(form.Encode()))
 	if err != nil {
 		return Token{}, err
 	}
@@ -244,8 +264,40 @@ func reason(data []byte) string {
 	return text
 }
 
+// person is the answer of OpenID Connect to the question who somebody is.
+type person struct {
+	Sub      string `json:"sub"`
+	Name     string `json:"name"`
+	Email    string `json:"email"`
+	Verified bool   `json:"email_verified"`
+	Domain   string `json:"hd"` // Google: the organisation that manages the account
+}
+
+func (s *Service) person(ctx context.Context, token string) (person, error) {
+	var p person
+	err := s.call(ctx, token, http.MethodGet, "/userinfo", nil, &p)
+	if err == nil && p.Sub == "" {
+		err = fmt.Errorf("%s does not say whose account it is", s.Title)
+	}
+	return p, err
+}
+
 // Who tells whose token it is.
 func (s *Service) Who(ctx context.Context, token string) (Account, error) {
+	if !s.Repos {
+		p, err := s.person(ctx, token)
+		if err != nil {
+			return Account{}, err
+		}
+		a := Account{ID: p.Sub, Login: p.Email}
+		if a.Login == "" {
+			a.Login = p.Name
+		}
+		if a.Login == "" {
+			a.Login = s.Title + " account"
+		}
+		return a, nil
+	}
 	var u struct {
 		ID       int64
 		Login    string // GitHub and Codeberg
@@ -263,8 +315,26 @@ func (s *Service) Who(ctx context.Context, token string) (Account, error) {
 	return Account{ID: strconv.FormatInt(u.ID, 10), Login: u.Login}, nil
 }
 
-// Emails lists the addresses that GitHub has confirmed, the primary one first.
+// Emails lists the addresses that certainly belong to the person, the primary
+// one first.
 func (s *Service) Emails(ctx context.Context, token string) ([]string, error) {
+	switch s.ID {
+	case Microsoft:
+		// The administrator of any organisation there can enter any address for
+		// its members, so it proves nothing.
+		return nil, nil
+	case Google:
+		p, err := s.person(ctx, token)
+		if err != nil {
+			return nil, err
+		}
+		// Google only knows about the present owner of an address that it
+		// manages itself.
+		if p.Verified && (p.Domain != "" || strings.HasSuffix(strings.ToLower(p.Email), "@gmail.com")) {
+			return []string{p.Email}, nil
+		}
+		return nil, nil
+	}
 	var l []struct {
 		Email             string
 		Primary, Verified bool
@@ -329,4 +399,4 @@ func (s *Service) GitUser(login string) string {
 }
 
 // Hosts reports whether the address of a repository belongs to the service.
-func (s *Service) Hosts(address string) bool { return strings.HasPrefix(address, s.Web+"/") }
+func (s *Service) Hosts(address string) bool { return s.Repos && strings.HasPrefix(address, s.Web+"/") }

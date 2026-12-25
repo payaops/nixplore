@@ -313,6 +313,14 @@ func TestServeOptions(t *testing.T) {
 	if cfg, err := o.config(dir, ""); err != nil || cfg.Builds != nil || cfg.Limits != (app.Limits{JobMinutes: 5}) {
 		t.Errorf("%+v %v", cfg, err)
 	}
+	o = serveOptions{accounts: true, signUp: true, clients: map[hosting.ID]*clientOptions{hosting.GitLab: {"id", file}}}
+	if _, err := o.config("", "https://x.example"); err == nil {
+		t.Error("people sign up with a service that has no login")
+	}
+	o.clients[hosting.Google] = &clientOptions{"id", file}
+	if cfg, err := o.config("", "https://x.example"); err != nil {
+		t.Errorf("%+v %v", cfg, err)
+	}
 	s.run("account", "connections").is(0).has("github", "not connected")
 	s.run("account", "connect", "gitlab").is(exitInvalid).has("the scope api")
 }

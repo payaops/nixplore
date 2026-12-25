@@ -15,7 +15,10 @@ flake from them, which you can read, publish and use without nixplore.
 - **Wizards** for desktops and window managers, web applications with a web
   server and a database, servers, images, shells and packages.
 - **Write** your own Nix modules and other files in the browser, in an editor with
-  colours and line numbers that points out mistakes when you save.
+  colours and line numbers that points out mistakes when you save. Upload
+  pictures, archives and other files that are not text.
+- **Reuse** modules and packages of your other flakes, and of public ones on the
+  same server, with one click.
 - **Check** everything on several levels: mistakes that can be seen at once,
   evaluation with Nix, a real build, and a start in a virtual machine.
 - **Release** the code with its lock file, then build, download or install it.
@@ -42,6 +45,7 @@ The command line does the same as the website, with the same data:
 ```sh
 nixplore new                       # answer a few questions
 nixplore search ripgrep
+nixplore search 'browser !firefox'  # also =name, ^start, end$, ~similar and |
 nixplore add laptop ripgrep
 nixplore set laptop services.openssh.enable true
 nixplore check laptop
@@ -150,7 +154,7 @@ builds, releases and deployments. That runs the code of the flake, which can rea
 whatever the service can read. So give the role to people you trust, or let every
 job run on a machine of its own.
 
-### Logging in with email and GitHub
+### Logging in with email, GitHub, Google and Microsoft
 
 People can log in without a password, and connect their accounts for mirrors with
 one click:
@@ -168,7 +172,7 @@ services.nixplore = {
     id = "Ov23li…";
     secretFile = "/run/secrets/nixplore-github";
   };
-  # The same for clients.gitlab and clients.codeberg.
+  # The same for clients.google, clients.microsoft, clients.gitlab and clients.codeberg.
 };
 ```
 
@@ -182,9 +186,18 @@ are only used for mirrors. Codeberg cannot limit what an application may do, so 
 connection gives nixplore access to the whole account there; an access token can
 be limited.
 
+Google and Microsoft are only ways to log in. Make a client of the type web
+application in the [Google Cloud console](https://console.cloud.google.com/apis/credentials),
+and an app registration for accounts in any organizational directory and personal
+accounts in [Microsoft Entra](https://entra.microsoft.com). The callback address
+ends with `/login/google/callback` and `/login/microsoft/callback`.
+
 Without `signUp` an administrator creates the accounts. With an email address,
 `nixplore user create NAME --email ADDRESS`, people log in with a link or with the
-GitHub account that has this address.
+GitHub or Google account that has this address. Google only counts for addresses
+that it manages itself, at gmail.com or in a Google Workspace. Microsoft lets
+others enter any address, so it never opens an existing account: people log in
+another way first and connect Microsoft in the settings.
 
 ### Builds for everybody
 
@@ -214,8 +227,11 @@ services.nixplore = {
   at most. The servers are deleted, also those that were left over when nixplore
   was stopped. Look at the bill now and then all the same.
 
-The machines reach the internet, but not the server and its network. These limits
-are the default with `signUpRole = "builder"`, and 0 switches one off:
+The machines reach the internet, but not the server and its network. When a flake uses
+others of the same website, they get the archives of flakes through nixplore, and
+nothing else of it.
+
+These limits are the default with `signUpRole = "builder"`, and 0 switches one off:
 
 | `limits.` | | |
 | --- | --- | --- |
@@ -224,7 +240,7 @@ are the default with `signUpRole = "builder"`, and 0 switches one off:
 | `jobMinutes` | 60 | minutes until a job is stopped |
 | `jobs` | 1 | jobs of an account at the same time |
 | `waiting` | 5 | jobs of an account that wait or run |
-| `storage` | 10240 | MiB of images for each account |
+| `storage` | 10240 | MiB of flakes, uploads and images for each account |
 | `keepDays` | 7 | days until images are deleted |
 | `flakes` | 100 | flakes of each account |
 
@@ -240,7 +256,7 @@ the license of a project that somebody packages may be missing when it is reache
 
 `nixplore job usage` and the settings show what is left. An administrator can give
 one account more with `nixplore user update NAME --minutes-per-day 600`, and has no
-limits.
+limits. `nixplore results delete FLAKE --history` makes room.
 
 #### In a container
 

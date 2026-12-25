@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -226,6 +227,22 @@ func emailTaken(err error) error {
 	return err
 }
 
+// SignIns lists the services that people can log in with.
+func (a *App) SignIns() []*hosting.Service {
+	var out []*hosting.Service
+	for _, s := range a.Hosting {
+		if _, ok := a.Clients[s.ID]; ok && s.Login && a.Accounts {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// CanSignIn reports whether people can log in with a service.
+func (a *App) CanSignIn(id hosting.ID) bool {
+	return slices.ContainsFunc(a.SignIns(), func(s *hosting.Service) bool { return s.ID == id })
+}
+
 // signUp creates an account for somebody who has no password.
 func (a *App) signUp(ctx context.Context, name, email string) (*store.User, error) {
 	u, err := a.Store.CreateUser(ctx, name, "", cmp.Or(a.NewRole, store.Member))
@@ -272,10 +289,10 @@ func (a *App) freeName(ctx context.Context, wish string) (string, error) {
 	return "", problem(Conflict, "no name like %s is free", base)
 }
 
-// SignInWith finishes a login at GitHub and returns the account here. fresh
+// SignInWith finishes a login at another service and returns the account here. fresh
 // is set when it was created.
 func (a *App) SignInWith(ctx context.Context, id hosting.ID, redirect, code, verifier string) (u *store.User, fresh bool, err error) {
-	if !a.Accounts || id != hosting.GitHub {
+	if !a.CanSignIn(id) {
 		return nil, false, problem(NotFound, "this server has no login with %s", id)
 	}
 	s, t, who, err := a.identify(ctx, id, redirect, code, verifier)
@@ -324,7 +341,8 @@ func (a *App) SignInWith(ctx context.Context, id hosting.ID, redirect, code, ver
 	if !a.SignUp {
 		return nil, false, problem(Forbidden, "no account here belongs to %s at %s. Log in another way and connect it in the settings, or ask the administrator for an account", who.Login, s.Title)
 	}
-	name, err := a.freeName(ctx, who.Login)
+	wish, _, _ := strings.Cut(who.Login, "@")
+	name, err := a.freeName(ctx, wish)
 	if err != nil {
 		return nil, false, err
 	}

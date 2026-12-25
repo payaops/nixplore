@@ -89,7 +89,7 @@ func Dial(ctx context.Context, h Host) (*Conn, error) {
 	if user != "" {
 		c.target = user + "@" + host
 	}
-	args := append(c.optionsWith(h.Proxy), "-o", "ControlMaster=yes", "-N")
+	args := append(c.optionsWith(h.Proxy), "-o", "ClearAllForwardings=yes", "-o", "ControlMaster=yes", "-N")
 	env := []string{"LC_ALL=C", "SHELL=/bin/sh"} // for Host.Proxy, services often have none
 	if h.Password != "" {
 		askpass := filepath.Join(dir, "askpass")
@@ -152,7 +152,7 @@ func (c *Conn) optionsWith(proxy string) []string {
 		check = "yes"
 	}
 	o := []string{"-o", "ControlPath=" + c.socket(), "-o", "ConnectTimeout=" + strconv.Itoa(int(wait.Seconds())), "-o", "ServerAliveInterval=15",
-		"-o", "ServerAliveCountMax=4", "-o", "StrictHostKeyChecking=" + check, "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes", "-x", "-T"}
+		"-o", "ServerAliveCountMax=4", "-o", "StrictHostKeyChecking=" + check, "-o", "ForwardAgent=no", "-x", "-T"}
 	if c.Host.Port != 0 {
 		o = append(o, "-p", strconv.Itoa(c.Host.Port))
 	}
@@ -222,7 +222,7 @@ func (c *Conn) Run(ctx context.Context, command string, stdin io.Reader, log fun
 // Exec is Run with all settings of nix.Exec that fit another machine.
 func (c *Conn) Exec(ctx context.Context, command string, x nix.Command) ([]byte, error) {
 	// The login shell does not have to be a POSIX shell.
-	args := append(c.options(), "-o", "ControlMaster=no", "-o", "BatchMode=yes", "--", c.target, "exec sh -c "+Quote(command))
+	args := append(c.options(), "-o", "ClearAllForwardings=yes", "-o", "ControlMaster=no", "-o", "BatchMode=yes", "--", c.target, "exec sh -c "+Quote(command))
 	return nix.Exec(ctx, "ssh", args, x)
 }
 
@@ -252,6 +252,13 @@ func (c *Conn) Store(f *Facts) string {
 		}
 	}
 	return "ssh-ng://" + host + "?" + q.Encode()
+}
+
+// Forward lets programs on the machine reach a socket of this computer at a port
+// of their localhost, for as long as the connection exists.
+func (c *Conn) Forward(ctx context.Context, port int, socket string) error {
+	_, err := nix.Exec(ctx, "ssh", append(c.options(), "-o", "BatchMode=yes", "-O", "forward", "-R", fmt.Sprintf("127.0.0.1:%d:%s", port, socket), "--", c.target), nix.Command{})
+	return err
 }
 
 // Upload unpacks a tar.gz archive in a folder on the machine.

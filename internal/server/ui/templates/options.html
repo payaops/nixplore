@@ -12,9 +12,11 @@
 <section>
   <form action="/options" class="row mb" role="search"><input type="hidden" name="source" value="{{$q.Source}}"><input type="hidden" name="release" value="{{$q.Release}}"><input type="hidden" name="category" value="{{$q.Category}}">
     <input class="grow" type="search" name="q" value="{{$q.Query}}" placeholder="What do you want to configure? For example nginx or firewall ports" aria-label="Search options" autofocus><button class="btn">Search</button></form>
+  {{template "search-help" dict "Name" "nginx" "Start" "services.nginx" "End" ".enable" "Not" "virtualHosts" "Typo" "ngnix" "Phrase" "web server" "Options" true}}
   {{if .Data.Missing}}<div class="flash warn">{{icon "database"}}<p class="grow">{{upper .Data.Missing}}</p></div>
   {{else if .Data.Tree}}<div class="box"><div class="box-head"><h2>All {{sourceTitle $q.Source}} options</h2></div>{{range .Data.Tree.Children}}<a class="box-row link plain" href="/options/{{$q.Source}}/{{.Path}}{{query "release" $q.Release}}">{{icon "file-directory" "muted"}}<span class="grow mono strong">{{.Name}}</span><span class="muted">{{with .Option}}{{cut 90 (one .Description)}}{{end}}</span><span class="counter">{{.Options}}</span></a>{{end}}</div>
   {{else}}<div class="box"><div class="box-head"><h2>{{plural .Data.R.Total "option" "options"}}</h2><span class="muted small">of {{sourceTitle $q.Source}} {{.Data.R.Release}}</span></div>
+    {{if .Data.R.Similar}}<div class="box-row muted"><p>Nothing matches <b class="break">{{$q.Query}}</b>. These paths are similar:</p></div>{{end}}
     {{range .Data.R.Options}}{{template "option-row" dict "O" . "Release" $q.Release}}{{else}}<div class="box-row muted">No option matches. Try fewer or other words, or look at the <a href="/packages?q={{$q.Query}}">packages</a>.</div>{{end}}</div>
   {{template "pager" .Data.Pager}}{{end}}
 </section></div>{{end}}

@@ -213,6 +213,9 @@ func (a *App) create(ctx context.Context, doc *model.Flake, lock, from, summary 
 			return nil, problem(Limited, "you have %d flakes, and %d is the most you can have. Delete one that you do not need any more", n, most)
 		}
 	}
+	if err := a.room(ctx, documentSize(doc)); err != nil {
+		return nil, err
+	}
 	f, err := a.Store.CreateFlake(ctx, x.User.ID, doc, lock, store.Private, secret.Token(""), from, summary)
 	if errors.Is(err, store.ErrExists) {
 		return nil, &Problem{Code: Conflict, Message: fmt.Sprintf("you already have a flake named %s", doc.Name), Fields: map[string]string{"name": "taken"}}
@@ -225,7 +228,7 @@ func (a *App) countFlakes(ctx context.Context, user int64) (int, error) {
 	return n, err
 }
 
-// maxDoc limits the size of a flake, files included.
+// maxDoc limits the size of a flake, text files included.
 const maxDoc = 8 << 20
 
 // accept checks a document before it is stored.
@@ -233,8 +236,11 @@ func (a *App) accept(ctx context.Context, doc *model.Flake) error {
 	if err := doc.Validate(); err != nil {
 		return err
 	}
+	if err := a.checkBlobs(ctx, doc); err != nil {
+		return err
+	}
 	if data, _ := json.Marshal(doc); len(data) > maxDoc {
-		return problem(Invalid, "the flake is larger than %d MB; keep big files somewhere else and fetch them", maxDoc>>20)
+		return problem(Invalid, "the text of the flake is larger than %d MB; upload big files with upload_file, or keep them somewhere else and fetch them", maxDoc>>20)
 	}
 	if _, err := gen.Generate(doc); err != nil {
 		return err
@@ -243,12 +249,25 @@ func (a *App) accept(ctx context.Context, doc *model.Flake) error {
 		return nil
 	}
 	for _, in := range doc.Inputs {
+		if a.ownArchive(in.URL) {
+			continue
+		}
 		scheme, _, _ := strings.Cut(in.URL, ":")
 		if !slices.Contains([]string{"github", "gitlab", "sourcehut", "https", "git+https", "tarball+https", "git+ssh", "flake", "indirect"}, scheme) && strings.Contains(in.URL, ":") || strings.HasPrefix(in.URL, "/") || strings.HasPrefix(in.URL, ".") {
-			return problem(Invalid, "input %s: %s refers to a file of the server, use the address of a repository", in.Name, in.URL)
+			return problem(Invalid, "input %s: %s refers to a file of the server or an address without https, use the https address of a repository", in.Name, in.URL)
 		}
 	}
 	return nil
+}
+
+var archivePath = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*/archive/[A-Za-z0-9][A-Za-z0-9._-]*\.tar\.gz$`)
+
+// ownArchive reports whether an address is a flake of this server, which may be
+// reached without https. It goes by the address the server was started with: the
+// one in a request can be made up, to reach other machines in its network.
+func (a *App) ownArchive(address string) bool {
+	rest, ok := strings.CutPrefix(address, a.URL+"/")
+	return ok && archivePath.MatchString(rest)
 }
 
 // FlakeView is a flake with everything a client needs to use it.
@@ -454,6 +473,11 @@ func (a *App) save(ctx context.Context, f *store.Flake, next *model.Flake, summa
 	if r := []rune(summary); len(r) > 300 {
 		summary = string(r[:300]) + "…"
 	}
+	if n := documentSize(next); n >= documentSize(f.Doc) { // making it smaller is always fine
+		if err := a.room(ctx, n); err != nil {
+			return nil, err
+		}
+	}
 	saved, err := a.Store.SaveFlake(ctx, f.ID, f.Rev, next, summary)
 	if errors.Is(err, store.ErrExists) {
 		return nil, &Problem{Code: Conflict, Message: fmt.Sprintf("you already have a flake named %s", next.Name), Fields: map[string]string{"name": "taken"}}
@@ -479,7 +503,7 @@ func (a *App) DeleteFlake(ctx context.Context, in FlakeRef) (Done, error) {
 	if err := a.Store.DeleteFlake(ctx, f.ID); err != nil {
 		return Done{}, err
 	}
-	return Done{"Deleted " + f.Ref()}, a.removeRepo(ctx, f)
+	return Done{"Deleted " + f.Ref()}, errors.Join(a.removeRepo(ctx, f), a.cleanBlobs(ctx, f.OwnerID))
 }
 
 // ForkRequest copies a flake.
@@ -498,6 +522,9 @@ func (a *App) ForkFlake(ctx context.Context, in ForkRequest) (*FlakeView, error)
 	if in.Name != "" {
 		doc.Name = in.Name
 	}
+	if err := a.adoptFork(ctx, f, doc); err != nil {
+		return nil, err
+	}
 	from := f.Ref()
 	if f.Visibility == store.Unlisted {
 		from = "" // do not give the name away
@@ -509,10 +536,37 @@ func (a *App) ForkFlake(ctx context.Context, in ForkRequest) (*FlakeView, error)
 	return a.view(ctx, c), nil
 }
 
+// adoptFork makes the uploaded files of a flake available to whoever copies it.
+func (a *App) adoptFork(ctx context.Context, f *store.Flake, doc *model.Flake) error {
+	any := false
+	doc.Blobs(func(*model.File) error { any = true; return nil })
+	if !any {
+		return nil
+	}
+	var tree gen.Tree // the owner may have deleted a file since the release
+	if f.Releases > 0 {
+		r, err := a.Store.Release(ctx, f.ID, 0)
+		if err != nil {
+			return err
+		}
+		if tree, err = a.releaseFiles(ctx, f, r); err != nil {
+			return err
+		}
+	}
+	_, err := a.adopt(ctx, doc, tree, true)
+	return err
+}
+
+// ImportFile is a file of a folder that is imported.
+type ImportFile struct {
+	model.File
+	Data []byte `json:"data,omitempty" jsonschema:"contents that are not text, encoded as base64, instead of content"`
+}
+
 // ImportRequest says what to import.
 type ImportRequest struct {
 	Address string       `json:"address,omitempty" jsonschema:"git repository or flake reference, such as github:owner/repo or https://host/owner/repo.git"`
-	Files   []model.File `json:"files,omitempty" jsonschema:"files of a directory, instead of an address"`
+	Files   []ImportFile `json:"files,omitempty" jsonschema:"files of a directory, instead of an address"`
 	Name    string       `json:"name,omitempty" jsonschema:"name of the new flake"`
 	Host    string       `json:"host,omitempty" jsonschema:"computer name, when a configuration.nix does not set networking.hostName"`
 }
@@ -550,11 +604,20 @@ func (a *App) ImportFlake(ctx context.Context, in ImportRequest) (*ImportResult,
 		from = strings.TrimSuffix(address, ".git")
 	default:
 		for _, f := range in.Files {
-			tree = append(tree, gen.File(f))
+			if f.Blob != "" {
+				return nil, problem(Invalid, "send the contents of %s as data", f.Path)
+			}
+			if f.Data != nil {
+				f.Content = string(f.Data)
+			}
+			tree = append(tree, gen.File{Path: f.Path, Content: f.Content, Executable: f.Executable})
 		}
 	}
 	if len(tree) == 0 {
 		return nil, problem(Invalid, "there is nothing to import")
+	}
+	if ActorFrom(ctx).User == nil {
+		return nil, problem(Unauthorized, "log in first")
 	}
 	doc, lock, notes, err := readTree(tree, in)
 	if err != nil {
@@ -567,6 +630,19 @@ func (a *App) ImportFlake(ctx context.Context, in ImportRequest) (*ImportResult,
 		doc.Name = model.Slug(from[strings.LastIndex(from, "/")+1:])
 		if doc.Name == "" {
 			doc.Name = "imported"
+		}
+	}
+	changed, err := a.adopt(ctx, doc, tree, false)
+	if err != nil {
+		return nil, err
+	}
+	notes = append(notes, changed...)
+	for i, f := range doc.Files {
+		if f.Blob != "" || len(f.Content) <= maxText && IsText([]byte(f.Content)) {
+			continue
+		}
+		if doc.Files[i], err = a.pack(ctx, f, []byte(f.Content)); err != nil {
+			return nil, err
 		}
 	}
 	f, err := a.create(ctx, doc, lock, from, "Imported")
@@ -590,7 +666,7 @@ func readTree(tree gen.Tree, in ImportRequest) (doc *model.Flake, lock string, n
 			return nil, "", nil, err
 		}
 		for _, f := range tree {
-			if x, ok := ours.Get(f.Path); f.Path != "flake.lock" && f.Path != "README.md" && (!ok || x.Content != f.Content) {
+			if x, ok := ours.Get(f.Path); f.Path != "flake.lock" && f.Path != "README.md" && (!ok || x.Blob == "" && x.Content != f.Content) {
 				notes = append(notes, f.Path+" was changed outside of nixplore; the change is not part of the import")
 			}
 		}
@@ -651,13 +727,16 @@ type FilesRequest struct {
 	Flake   string `json:"flake" jsonschema:"name of the flake, or owner/name"`
 	Path    string `json:"path,omitempty" jsonschema:"only this file or folder"`
 	Release string `json:"release,omitempty" jsonschema:"release such as v3 or latest; the current state by default"`
+	Binary  bool   `json:"binary,omitempty" jsonschema:"also return the contents of files that are not text, as base64 in data"`
 }
 
 // FilesResult holds generated files.
 type FilesResult struct {
 	Release string   `json:"release,omitempty"`
 	Commit  string   `json:"commit,omitempty"`
-	Files   gen.Tree `json:"files"`
+	Files   gen.Tree `json:"files" jsonschema:"files with their content; those that are not text have the fields blob and size instead"`
+	// Data has the contents of files that are not text, by path.
+	Data map[string][]byte `json:"data,omitempty" jsonschema:"contents that are not text, by path, when binary was set"`
 }
 
 // GetFiles returns the generated code.
@@ -684,6 +763,19 @@ func (a *App) GetFiles(ctx context.Context, in FilesRequest) (*FilesResult, erro
 	for _, x := range tree {
 		if p == "" || x.Path == p || strings.HasPrefix(x.Path, p+"/") {
 			out.Files = append(out.Files, x)
+		}
+	}
+	full := out.Files
+	out.Files = hollow(full)
+	if in.Binary {
+		if full, err = a.fill(full); err != nil {
+			return nil, err
+		}
+		out.Data = map[string][]byte{}
+		for i, x := range out.Files {
+			if x.Blob != "" {
+				out.Data[x.Path] = []byte(full[i].Content)
+			}
 		}
 	}
 	if len(out.Files) == 0 {

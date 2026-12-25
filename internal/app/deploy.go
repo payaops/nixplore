@@ -619,7 +619,7 @@ func (p *pipeline) tree() (gen.Tree, error) {
 	if p.release != nil {
 		return p.files, nil
 	}
-	return Draft(p.f)
+	return p.a.draft(p.f)
 }
 
 // confirm connects again after a switch and keeps the machine from returning

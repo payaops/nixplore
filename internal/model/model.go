@@ -125,6 +125,34 @@ type File struct {
 	Path       string `json:"path"`
 	Content    string `json:"content"`
 	Executable bool   `json:"executable,omitempty"`
+	// Blob names contents that are kept outside of the document, because they
+	// are not text or too large.
+	Blob string `json:"blob,omitempty" jsonschema:"SHA-256 of contents that were uploaded; content is empty then"`
+	Size int64  `json:"size,omitempty" jsonschema:"size of uploaded contents in bytes"`
+}
+
+// Blobs calls visit for every file whose contents were uploaded. visit may
+// change the file.
+func (f *Flake) Blobs(visit func(*File) error) error {
+	all := func(files []File) error {
+		for i := range files {
+			if files[i].Blob != "" {
+				if err := visit(&files[i]); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if err := all(f.Files); err != nil {
+		return err
+	}
+	for _, u := range f.Units {
+		if err := all(u.Files); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ShellSpec configures a development shell.

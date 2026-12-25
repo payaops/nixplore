@@ -3,7 +3,9 @@ package runner
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,6 +57,16 @@ func TestVM(t *testing.T) {
 	}
 	if err := m.Fetch(ctx, "/root/r", to+"2", 7); !errors.Is(err, ErrSize) {
 		t.Errorf("%v", err)
+	}
+	// It reaches the website only through its connection.
+	for _, address := range []string{"https://website.example", "http://127.0.0.1:7474"} {
+		if err := m.Publish(ctx, address, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, r.Host+r.URL.Path) })); err != nil {
+			t.Fatal(err)
+		}
+		out, err := m.Nix.Run(ctx, nix.Command{Args: []string{"eval", "--impure", "--raw", "--expr", `builtins.readFile (builtins.fetchurl "` + address + `/a")`}})
+		if want := address[strings.Index(address, "//")+2:] + "/a"; err != nil || string(out) != want {
+			t.Errorf("%s: %q %v", address, out, err)
+		}
 	}
 	// It has the internet.
 	if _, err := m.Nix.Run(ctx, nix.Command{Args: []string{"store", "info", "--store", "https://cache.nixos.org"}}); err != nil {

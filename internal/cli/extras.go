@@ -38,7 +38,7 @@ func (c *cli) extras(root *cobra.Command) {
 			"Without --accounts everything belongs to you, and only you can log in, from this computer. With --listen 0.0.0.0:7474 other machines in the " +
 			"network reach your published flakes and the install links, but nothing else.\n\n" +
 			"With --accounts people log in with a name and a password. Put a web server with a certificate in front of it when it can be reached from the internet.\n\n" +
-			"--mail-server lets them log in with a link that is sent to their address, and --github-client-id with GitHub. Accounts are still created by an administrator, unless " +
+			"--mail-server lets them log in with a link that is sent to their address, and --github-client-id, --google-client-id and --microsoft-client-id with an account there. Accounts are still created by an administrator, unless " +
 			"--sign-up lets everybody create one, with the role member or the one of --sign-up-role. The role builder also runs Nix, " +
 			"and with it the code of a flake.\n\n" +
 			"--build-on gives each job a machine of its own, which disappears afterwards: a virtual machine on this computer, or a server at a cloud provider. " +
@@ -59,7 +59,7 @@ func (c *cli) extras(root *cobra.Command) {
 	f.BoolVar(&opts.accounts, "accounts", false, "people log in with a name and a password")
 	f.StringVar(&opts.admin, "admin", "", "with --accounts: create this administrator when the account does not exist")
 	f.StringVar(&opts.passwordFile, "admin-password-file", "", "file with the password for --admin")
-	f.BoolVar(&opts.signUp, "sign-up", false, "with --accounts: everybody can create an account, by email or with GitHub")
+	f.BoolVar(&opts.signUp, "sign-up", false, "with --accounts: everybody can create an account, by email or with an account at GitHub, Google or Microsoft")
 	f.StringVar(&opts.signUpRole, "sign-up-role", string(store.Member), "with --sign-up: role of the new accounts, member or builder")
 	f.StringVar(&opts.mailServer, "mail-server", "", "server that sends login links, such as smtp://user@mail.example.org:587 or smtps://…")
 	f.StringVar(&opts.mailPasswordFile, "mail-password-file", "", "file with the password for the user of --mail-server")
@@ -256,8 +256,9 @@ func (o *serveOptions) config(dir, url string) (app.Config, error) {
 	} else if o.mailFrom != "" || o.mailPasswordFile != "" {
 		return invalid("--mail-from and --mail-password-file need --mail-server")
 	}
-	if _, github := cfg.Clients[hosting.GitHub]; o.signUp && (!o.accounts || !github && cfg.Mail == nil) {
-		return invalid("--sign-up needs --accounts, and --mail-server or --github-client-id to know who somebody is")
+	login := slices.ContainsFunc(hosting.Services(), func(s *hosting.Service) bool { _, ok := cfg.Clients[s.ID]; return ok && s.Login })
+	if o.signUp && (!o.accounts || !login && cfg.Mail == nil) {
+		return invalid("--sign-up needs --accounts, and --mail-server, --github-client-id, --google-client-id or --microsoft-client-id to know who somebody is")
 	}
 	switch cfg.NewRole {
 	case "", store.Member:

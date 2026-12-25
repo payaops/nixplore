@@ -70,10 +70,10 @@ func (s *Server) signinRoutes(m *http.ServeMux) {
 	s.on(m, "POST /login/email/confirm", s.mailConfirm)
 }
 
-// loginWith starts a login with GitHub.
+// loginWith starts a login with another service.
 func (s *Server) loginWith(w http.ResponseWriter, r *http.Request) error {
 	id := hosting.ID(r.PathValue("service"))
-	if !s.app.Accounts || id != hosting.GitHub {
+	if !s.app.CanSignIn(id) {
 		return &app.Problem{Code: app.NotFound, Message: "this page does not exist"}
 	}
 	return s.leaveFor(w, r, flow{service: id, next: next(r)})
@@ -160,7 +160,11 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return failed(app.Describe(err).Message)
 		}
-		say(w, "success", "Connected **%s** at %s. You can create mirrors there now.", n.Login, n.Title)
+		if n.Mirrors {
+			say(w, "success", "Connected **%s** at %s. You can create mirrors there now.", n.Login, n.Title)
+		} else {
+			say(w, "success", "Connected **%s** at %s. You can log in with it now.", n.Login, n.Title)
+		}
 		http.Redirect(w, r, x.next, http.StatusSeeOther)
 		return nil
 	}
@@ -181,8 +185,20 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) error {
 
 // loginView is the login page with all the ways that this server offers.
 func (s *Server) loginView(w http.ResponseWriter, r *http.Request, more data) *view {
-	_, github := s.app.Clients[hosting.GitHub]
-	d := data{"Next": r.FormValue("next"), "GitHub": github, "Mail": s.app.Mail != nil, "SignUp": s.app.SignUp && (github || s.app.Mail != nil)}
+	d := data{"Next": r.FormValue("next"), "Services": s.app.SignIns(), "Mail": s.app.Mail != nil}
+	var ways []string
+	for _, x := range s.app.SignIns() {
+		ways = append(ways, x.Title)
+	}
+	if s.app.Mail != nil {
+		ways = append(ways, "your email address")
+	}
+	if n := len(ways); s.app.SignUp && n > 0 {
+		d["SignUp"] = ways[0]
+		if n > 1 {
+			d["SignUp"] = strings.Join(ways[:n-1], ", ") + " or " + ways[n-1]
+		}
+	}
 	for k, v := range more {
 		d[k] = v
 	}

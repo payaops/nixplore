@@ -20,7 +20,19 @@ import (
 	"nixplore/internal/store"
 )
 
-const maxBody = 16 << 20
+const (
+	maxBody = 16 << 20
+	// maxUpload is for requests with files, which are encoded as base64.
+	maxUpload = 48 << 20
+)
+
+// bodyLimit is how much an operation may be sent.
+func bodyLimit(r *http.Request, op string) int64 {
+	if (op == "upload_file" || op == "import_flake") && app.ActorFrom(r.Context()).Allowed(store.WriteScope) {
+		return maxUpload
+	}
+	return maxBody
+}
 
 func (s *Server) apiRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1", s.apiList)
@@ -91,7 +103,7 @@ func (s *Server) apiPost(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, &app.Problem{Code: app.Invalid, Message: "send the parameters as application/json"})
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, bodyLimit(r, r.PathValue("op"))))
 	if err != nil {
 		s.fail(w, r, &app.Problem{Code: app.Invalid, Message: "the request is too large"})
 		return

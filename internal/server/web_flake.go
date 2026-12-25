@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"path"
@@ -36,6 +38,7 @@ func (s *Server) flakeRoutes(m *http.ServeMux) {
 	s.on(m, "GET "+f+"/settings", s.flakeSettings)
 	s.on(m, "POST "+f+"/apply", s.apply)
 	s.on(m, "POST "+f+"/do/{what}", s.act)
+	s.onSized(m, "POST "+f+"/upload", "upload_file", s.upload)
 	s.unitRoutes(m)
 	s.deployRoutes(m)
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -218,6 +221,11 @@ func (s *Server) code(w http.ResponseWriter, r *http.Request) error {
 		s.flakeView(w, r, "code", "New file · "+f.Ref(), f, d)
 		return nil
 	}
+	if current && r.FormValue("upload") != "" {
+		d["Upload"], d["MaxFile"], d["File"] = true, app.MaxFile>>20, gen.File{}
+		s.flakeView(w, r, "code", "Upload · "+f.Ref(), f, d)
+		return nil
+	}
 	want := r.PathValue("path")
 	if want == "" {
 		want = "flake.nix"
@@ -236,6 +244,14 @@ func (s *Server) code(w http.ResponseWriter, r *http.Request) error {
 		want = r.PathValue("path")
 		return &app.Problem{Code: app.NotFound, Message: "there is no file " + want + " in this version"}
 	}
+	if file.Blob != "" && r.FormValue("raw") != "" {
+		one, err := run[*app.FilesResult](s, r, "get_files", app.FilesRequest{Flake: ref(r), Release: release, Path: file.Path, Binary: true})
+		if err != nil {
+			return err
+		}
+		sendBinary(w, file.Path, one.Data[file.Path])
+		return nil
+	}
 	if r.FormValue("raw") != "" {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		fmt.Fprint(w, file.Content)
@@ -246,9 +262,16 @@ func (s *Server) code(w http.ResponseWriter, r *http.Request) error {
 		fmt.Fprintln(&numbers, i+1)
 	}
 	d["File"], d["Numbers"] = file, numbers.String()
+	d["Picture"] = file.Blob != "" && pictures[strings.ToLower(path.Ext(file.Path))] != ""
+	if dir := path.Dir(want); dir != "." && !slices.ContainsFunc(files.Files, func(x gen.File) bool {
+		_, own := ownFile(f.Doc, x.Path)
+		return !own && strings.HasPrefix(x.Path, dir+"/")
+	}) {
+		d["Folder"] = dir
+	}
 	if current {
 		if own, ok := ownFile(f.Doc, want); ok {
-			d["Own"], d["Editing"], d["Was"] = true, r.FormValue("edit") != "", fingerprint(own)
+			d["Own"], d["Editing"], d["Was"] = true, r.FormValue("edit") != "" && own.Blob == "", fingerprint(own)
 		} else {
 			d["Source"] = source(f, want)
 		}
@@ -257,12 +280,58 @@ func (s *Server) code(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// pictures are the formats that browsers show. An SVG file can contain
+// scripts, so it is not one of them.
+var pictures = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif", ".ico": "image/x-icon", ".bmp": "image/bmp"}
+
+// sendBinary sends an uploaded file. Whatever somebody uploaded must not run
+// as a part of this site.
+func sendBinary(w http.ResponseWriter, name string, data []byte) {
+	h := w.Header()
+	t, how := pictures[strings.ToLower(path.Ext(name))], "inline"
+	if t == "" {
+		t, how = "application/octet-stream", "attachment"
+	}
+	h.Set("Content-Type", t)
+	h.Set("Content-Disposition", mime.FormatMediaType(how, map[string]string{"filename": path.Base(name)}))
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	h.Set("Content-Length", strconv.Itoa(len(data)))
+	h.Set("Cache-Control", "private, no-cache")
+	w.Write(data)
+}
+
+// upload adds a file from a form, to the repository, to a unit or as the value
+// of an option.
+func (s *Server) upload(w http.ResponseWriter, r *http.Request) error {
+	file, head, err := r.FormFile("file")
+	if err != nil {
+		return &app.Problem{Code: app.Invalid, Message: "choose a file first"}
+	}
+	defer file.Close()
+	content, err := io.ReadAll(file)
+	if err != nil {
+		return err
+	}
+	res, err := run[*app.UploadResult](s, r, "upload_file", app.UploadRequest{Flake: ref(r), File: content, Name: head.Filename, Path: strings.TrimSpace(r.FormValue("path")), Unit: r.FormValue("unit"),
+		Option: r.FormValue("option"), Unpack: r.FormValue("unpack") != "", Executable: r.FormValue("executable") != ""})
+	if err != nil {
+		return err
+	}
+	res.Done = append(res.Done, res.Notes...)
+	sayResult(w, res.EditResult)
+	to := "/" + ref(r) + "/code/" + res.Path
+	if unit := r.FormValue("unit"); unit != "" {
+		to = "/" + ref(r) + "/" + unit
+	}
+	return leave(w, r, back(r, (&url.URL{Path: to}).String()))
+}
+
 // newFile is sent instead of a fingerprint for a file that must not exist yet.
 const newFile = "new"
 
 // fingerprint tells whether a file is still the one that somebody began to edit.
 func fingerprint(f model.File) string {
-	return fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%t\n%s", f.Executable, f.Content)))
+	return fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%t\n%s%s", f.Executable, f.Blob, f.Content)))
 }
 
 // ownFile finds a file that the user wrote, in contrast to the generated ones.
@@ -444,7 +513,7 @@ func (s *Server) flakeSettings(w http.ResponseWriter, r *http.Request) error {
 	for _, c := range connections.Connections {
 		if c.Push {
 			connected = append(connected, c)
-		} else {
+		} else if c.Mirrors {
 			connectable = append(connectable, c)
 		}
 	}
@@ -580,6 +649,13 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request) error {
 		}
 		say(w, "success", "Removed the mirror. The repository itself is untouched.")
 		return leave(w, r, base+"/settings#mirrors")
+	case "free":
+		d, err := run[app.Done](s, r, "delete_results", app.ResultsRequest{Flake: name, History: r.FormValue("history") != ""})
+		if err != nil {
+			return err
+		}
+		say(w, "success", "%s.", d.Done)
+		return leave(w, r, base+"/settings")
 	case "delete":
 		_, short, _ := strings.Cut(name, "/")
 		if r.FormValue("confirm") != short {

@@ -3,6 +3,7 @@
 <nav class="sticky" aria-label="Help"><ul class="menu-list across">
   <li><a href="#start" hx-boost="false">{{icon "rocket"}} Getting started</a></li>
   <li><a href="#words" hx-boost="false">{{icon "book"}} Words</a></li>
+  <li><a href="#searching" hx-boost="false">{{icon "search"}} Searching</a></li>
   <li><a href="#check" hx-boost="false">{{icon "checklist"}} Checking</a></li>
   <li><a href="#deploy" hx-boost="false">{{icon "server"}} Installing</a></li>
   <li><a href="#share" hx-boost="false">{{icon "globe"}} Sharing</a></li>
@@ -13,7 +14,7 @@
 <h1 id="start">Getting started</h1>
 <ol>
 <li><b>Make something.</b> <a href="/new">Pick a wizard</a>, for example for a desktop, a server with a web application or a development shell. It creates a <em>flake</em> with a <em>unit</em> in it.</li>
-<li><b>Change it.</b> On the page of the unit you add packages, options and files. The code on the right changes with every step. For what options cannot express, add your own Nix modules: <em>New file</em> on the page <em>Code</em> of the flake opens an editor.</li>
+<li><b>Change it.</b> On the page of the unit you add packages, options and files. The code on the right changes with every step. Pictures, fonts and other files that are not text can be uploaded, on their own or in an archive, on the page <em>Code</em> or in the editor of an option that takes a file. For what options cannot express, add your own Nix modules: <em>New file</em> on the page <em>Code</em> of the flake opens an editor.</li>
 <li><b>Watch it change.</b> When an agent, a command or another window changes the flake, open pages show it by themselves. While you are typing, they show a message instead.</li>
 <li><b>Check it.</b> nixplore finds mistakes as you go. Validate, build and verify look deeper, up to starting the system in a virtual machine.</li>
 <li><b>Release it.</b> A release is the Nix code together with a lock file that pins every input. It never changes, so you can always go back to it.</li>
@@ -30,6 +31,15 @@
 <dt>system-manager</dt><dd>Manages services and files below /etc on other distributions, such as Ubuntu and Debian.</dd>
 <dt>Channel</dt><dd>The version of nixpkgs. {{range .Data.Channels}}<code>{{.Name}}</code> {{end}}</dd>
 </dl>
+<h1 id="searching">Searching</h1>
+<p>Words are looked for in names, commands and descriptions, and small mistakes are forgiven. The search of packages and options understands more:</p>
+<table><tr><th>Search</th><th>Finds</th></tr>
+<tr><td><code>=firefox</code></td><td>Exactly this name, or an option with this part in its path</td></tr>
+<tr><td><code>^services.nginx</code>, <code>.enable$</code></td><td>What starts or ends like this</td></tr>
+<tr><td><code>browser !firefox</code></td><td>The first word, but not the second. <code>!</code> also goes in front of the others: <code>!=</code>, <code>!^</code></td></tr>
+<tr><td><code>~postgrsql</code></td><td>Names that are written in a similar way</td></tr>
+<tr><td><code>"web server"</code></td><td>These words next to each other</td></tr>
+<tr><td><code>=git | =mercurial</code></td><td>One or the other</td></tr></table>
 <h1 id="check">Checking</h1>
 <table><tr><th>Level</th><th>What happens</th><th>Finds</th></tr>
 <tr><td><b>Vet</b></td><td>Compares the configuration with the documentation of all options and packages. Runs all the time.</td><td>Misspelt options, wrong types, missing packages, settings that lock you out, plain passwords</td></tr>
@@ -42,7 +52,7 @@
 {{template "cmd" (print "curl -fsSL " .Data.Base "/install/nixos/NAME | sh")}}
 <p>The script installs Nix if it is missing, shows what it is going to do and asks before it changes anything. For private flakes, create an install link, it works for one machine and expires. When a machine cannot be reached after a deployment over SSH, it goes back to its old configuration by itself. nixplore can also rent a new server in your account at Hetzner Cloud or DigitalOcean, and tells you the price first.</p>
 <h1 id="share">Sharing</h1>
-<p>A flake is private until you publish it or share its secret link. Others then read it here, copy it, clone it with git and use its address as an input. They see the latest release, never unfinished changes. A mirror on GitHub, GitLab, Codeberg or any other git server can follow your releases. {{if .Me}}<a href="/settings#connections">Connect your account</a>{{else}}Connect your account{{end}} there, and nixplore creates the repository for you.</p>
+<p>A flake is private until you publish it or share its secret link. Others then read it here, copy it, clone it with git and use its address as an input. They see the latest release, never unfinished changes. Your other flakes, and those of others, can import its modules and packages: search for them in the section <em>Modules</em> of a unit. A mirror on GitHub, GitLab, Codeberg or any other git server can follow your releases. {{if .Me}}<a href="/settings#connections">Connect your account</a>{{else}}Connect your account{{end}} there, and nixplore creates the repository for you.</p>
 <h1 id="agents">Agents and command line</h1>
 <p>Everything on these pages is also a command and a tool for agents. <code>nixplore guide</code> prints the text below, which explains nixplore to an agent.</p>
 {{if .Data.Local}}{{template "cmd" "claude mcp add nixplore -- nixplore mcp"}}

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/x509"
 	"errors"
 	"os"
 	"path/filepath"
@@ -97,6 +98,30 @@ func TestCloud(t *testing.T) {
 	p.deleted, p.servers = nil, []cloud.Server{{ID: "1", Name: "nixplore-build-abc-7"}, {ID: "2", Name: "nixplore-build-abc-8"}, {ID: "3", Name: "something-else"}}
 	if err := c.Sweep(ctx, func() []int64 { return []int64{8} }); err != nil || !slices.Equal(p.deleted, []string{"1"}) {
 		t.Errorf("%v %v", p.deleted, err)
+	}
+}
+
+// TestCertificate checks that the certificate is good for one website only.
+func TestCertificate(t *testing.T) {
+	for _, host := range []string{"nix.example.org", "127.0.0.1"} {
+		cert, text, err := certificate(host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM([]byte(text)) {
+			t.Fatal("no certificate")
+		}
+		leaf, err := x509.ParseCertificate(cert.Certificate[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := leaf.Verify(x509.VerifyOptions{DNSName: host, Roots: pool}); err != nil {
+			t.Error(err)
+		}
+		if _, err := leaf.Verify(x509.VerifyOptions{DNSName: "github.com", Roots: pool}); err == nil {
+			t.Error("it is good for other websites")
+		}
 	}
 }
 

@@ -30,6 +30,7 @@ func (s *Server) unitRoutes(m *http.ServeMux) {
 		s.on(m, "GET "+p+"/json", s.unitJSON)
 		s.on(m, "GET "+p+"/option", s.optionEditor)
 		s.on(m, "GET "+p+"/packages", s.findPackages)
+		s.on(m, "GET "+p+"/modules", s.findModules)
 	}
 }
 
@@ -183,6 +184,13 @@ func (s *Server) unit(r *http.Request) (*unitPage, error) {
 		}
 	}
 	for _, in := range f.Doc.Inputs {
+		// Who uses something by its name does not look for the default module.
+		named := func(x string) bool { return strings.HasPrefix(x, in.Name+"#") }
+		if slices.ContainsFunc(f.Doc.Units, func(u *model.Unit) bool {
+			return slices.ContainsFunc(u.Imports, named) || slices.ContainsFunc(u.Packages, named)
+		}) {
+			continue
+		}
 		if _, ok := known.Lookup(in.Name); !ok && !in.NoFlake {
 			add(moduleChoice{in.Name, in.Name, in.URL, "Your inputs"})
 		}
@@ -239,6 +247,13 @@ func (s *Server) unitPage(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	d["Side"] = code
+	if p.U.Kind == model.Module || p.U.Kind == model.Package {
+		kinds := withPackages
+		if p.U.Module != nil {
+			kinds = []model.Kind{p.U.Module.Target}
+		}
+		d["Targets"] = s.targets(r, kinds...)
+	}
 	s.flakeView(w, r, "unit", p.U.Name+" · "+p.Ref(), p.flakePage, d)
 	return nil
 }
@@ -294,6 +309,18 @@ func (s *Server) unitEdit(w http.ResponseWriter, r *http.Request) error {
 	}
 	if !before.Editable {
 		return &app.Problem{Code: app.Forbidden, Message: "only the owner can change this flake, copy it to make changes"}
+	}
+	if from := r.FormValue("from"); from != "" {
+		res, err := run[*app.EditResult](s, r, "add_module", app.AddModuleRequest{Flake: ref(r), Unit: before.U.Ref(), From: from})
+		if err != nil {
+			return err
+		}
+		sayResult(w, res)
+		section := "modules"
+		if strings.Contains(from, "#package/") {
+			section = "packages"
+		}
+		return leave(w, r, before.At+"#"+section)
 	}
 	changes, section, err := s.unitChanges(r, before)
 	if err != nil {
@@ -411,7 +438,7 @@ func (s *Server) unitChanges(r *http.Request, p *unitPage) (changes []model.Chan
 		return do(model.Change{Do: "remove_overlays", Names: names}), "modules", nil
 
 	case "file":
-		c := do(model.Change{Do: "write_file", Path: strings.TrimSpace(r.FormValue("path")), Content: text(r, "content"), Executable: r.FormValue("executable") != ""})
+		c := do(model.Change{Do: "write_file", Path: strings.TrimSpace(r.FormValue("path")), Content: text(r, "content"), Blob: r.FormValue("blob"), Executable: r.FormValue("executable") != ""})
 		if old := r.FormValue("old"); old != "" && old != c[0].Path {
 			c = append(do(model.Change{Do: "delete_file", Path: old}), c...)
 		}
@@ -613,7 +640,38 @@ func (s *Server) findPackages(w http.ResponseWriter, r *http.Request) error {
 			found = append(found, f)
 		}
 	}
-	s.piece(w, data{"P": p, "Query": q, "Packages": found}, "found-packages")
+	var offers []app.Offer
+	if q != "" {
+		if offers, err = s.offers(r, p, app.ModuleQuery{Query: q, Kind: model.Package, Limit: 5}); err != nil {
+			return err
+		}
+	}
+	s.piece(w, data{"P": p, "Query": q, "Packages": found, "Offers": offers}, "found-packages")
+	return nil
+}
+
+// offers finds what other flakes have for a unit.
+func (s *Server) offers(r *http.Request, p *unitPage, q app.ModuleQuery) ([]app.Offer, error) {
+	res, err := run[*app.ModuleResult](s, r, "search_modules", q)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(res.Modules, func(o app.Offer) bool {
+		return o.Flake == p.Ref() && (q.Kind != model.Package || slices.Contains(p.U.Packages, "self#"+o.Name))
+	}), nil
+}
+
+func (s *Server) findModules(w http.ResponseWriter, r *http.Request) error {
+	p, err := s.unit(r)
+	if err != nil {
+		return err
+	}
+	q := strings.TrimSpace(r.FormValue("q"))
+	offers, err := s.offers(r, p, app.ModuleQuery{Query: q, Target: p.U.OptionKind()})
+	if err != nil {
+		return err
+	}
+	s.piece(w, data{"P": p, "Query": q, "Offers": offers}, "found-modules")
 	return nil
 }
 
@@ -660,6 +718,7 @@ type editor struct {
 	Priority     string
 	Comment      string
 	Unknown      bool // not in the documentation
+	File         bool // it can be set to an uploaded file
 }
 
 func simple(t *catalog.Type) bool {
@@ -765,7 +824,7 @@ func (s *Server) option(r *http.Request, p *unitPage, path string, nix bool) (*e
 		if _, err := nx.SplitPath(path); err != nil {
 			return nil, &app.Problem{Code: app.Invalid, Message: "this is not the path of an option: " + err.Error()}
 		}
-		e.Unknown = true
+		e.Unknown, e.File = true, true
 	} else {
 		e.Doc, e.Children = o.Option, o.Children
 		if o.Option != nil {
@@ -775,7 +834,7 @@ func (s *Server) option(r *http.Request, p *unitPage, path string, nix bool) (*e
 					t = &inner
 				}
 			}
-			e.Kind, e.Nullable = widget(t), t.Nullable
+			e.Kind, e.Nullable, e.File = widget(t), t.Nullable, t.TakesFile()
 			enum := t.Enum
 			if t.Kind == catalog.TList && t.Elem != nil {
 				enum = t.Elem.Enum
@@ -791,6 +850,7 @@ func (s *Server) option(r *http.Request, p *unitPage, path string, nix bool) (*e
 	for _, seg := range catalog.Segments(path) {
 		if placeholder(seg) {
 			e.Placeholders = append(e.Placeholders, seg)
+			e.File = false // the path is not complete
 		}
 	}
 	if now := p.U.Option(path); now != nil {

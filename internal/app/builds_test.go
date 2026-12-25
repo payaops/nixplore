@@ -205,13 +205,13 @@ func TestResults(t *testing.T) {
 	}
 	past := time.Now().Add(-8 * 24 * time.Hour)
 	os.Chtimes(old, past, past)
-	if u := call[*Usage](t, a, ctx, "get_usage", `{}`); u.Stored != 2 {
+	if u := call[*Usage](t, a, ctx, "get_usage", `{}`); int(u.Stored) != 2 {
 		t.Errorf("%+v", u)
 	}
 	if err := a.Maintain(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if u := call[*Usage](t, a, ctx, "get_usage", `{}`); u.Stored != 1 {
+	if u := call[*Usage](t, a, ctx, "get_usage", `{}`); int(u.Stored) != 1 {
 		t.Errorf("%+v", u)
 	}
 	// The job says until when the image is there.

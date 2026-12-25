@@ -387,7 +387,7 @@ func (g *generator) unitFiles(u *model.Unit, dir string, target model.Kind, leaf
 		if content != "" && !strings.HasSuffix(content, "\n") {
 			content += "\n"
 		}
-		g.files[dir+"/"+repo] = File{dir + "/" + repo, content, f.Executable}
+		g.files[dir+"/"+repo] = File{dir + "/" + repo, content, f.Executable, f.Blob, f.Size}
 		src := nx.Path("./" + repo)
 
 		var err error

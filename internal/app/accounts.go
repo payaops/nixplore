@@ -200,7 +200,7 @@ func (a *App) ListUsers(ctx context.Context, _ none) (*UserList, error) {
 type UserRequest struct {
 	Name     string     `json:"name" jsonschema:"lowercase letters, digits, dashes and underscores"`
 	Role     store.Role `json:"role,omitempty" jsonschema:"member: edits and shares flakes; builder (default): also runs Nix on the server; admin: also manages accounts"`
-	Email    string     `json:"email,omitempty" jsonschema:"address for logging in with a link, when the server sends messages; also finds the account when the person logs in with GitHub"`
+	Email    string     `json:"email,omitempty" jsonschema:"address for logging in with a link, when the server sends messages; also finds the account when the person logs in with GitHub or Google"`
 	Password string     `json:"password,omitempty" jsonschema:"at least 10 characters; made up when it is missing"`
 	Minutes  *int       `json:"minutes_per_day,omitempty" jsonschema:"minutes of builds in 24 hours: 0 for the limit of the server, -1 for no limit"`
 }
@@ -361,7 +361,7 @@ func (a *App) DeleteUser(ctx context.Context, in UserRef) (Done, error) {
 	for _, f := range flakes {
 		err = errors.Join(err, a.removeRepo(ctx, f))
 	}
-	return Done{"Deleted " + u.Name}, err
+	return Done{"Deleted " + u.Name}, errors.Join(err, a.cleanBlobs(ctx, 0))
 }
 
 // sessionLifetime is how long a browser stays logged in.

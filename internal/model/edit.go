@@ -15,12 +15,13 @@ import (
 type Change struct {
 	Do         string          `json:"do" jsonschema:"set_option, unset_option, add_packages, remove_packages, add_imports, remove_imports, add_overlays, remove_overlays, write_file, delete_file, add_unit, remove_unit, rename_unit, patch_unit, add_input, remove_input or patch_flake"`
 	Unit       string          `json:"unit,omitempty" jsonschema:"unit to edit as kind/name, or just the name when it is unique; may be left out when the flake has a single unit"`
-	Path       string          `json:"path,omitempty" jsonschema:"set_option and unset_option: option path. write_file and delete_file: target on the machine, or path in the repository when unit is \"flake\""`
+	Path       string          `json:"path,omitempty" jsonschema:"set_option and unset_option: option path. write_file and delete_file: target on the machine, or path in the repository when unit is \"flake\". delete_file: a path with a slash at the end removes a folder"`
 	Value      json.RawMessage `json:"value,omitempty" jsonschema:"set_option: any JSON value, or {\"$nix\": \"code\"} for a Nix expression"`
 	Priority   string          `json:"priority,omitempty" jsonschema:"set_option: default or force"`
 	Comment    string          `json:"comment,omitempty" jsonschema:"set_option: comment placed above the assignment"`
 	Names      []string        `json:"names,omitempty" jsonschema:"packages, imports or overlays to add or remove"`
-	Content    string          `json:"content,omitempty" jsonschema:"write_file: file contents"`
+	Content    string          `json:"content,omitempty" jsonschema:"write_file: file contents, only text; use upload_file for others"`
+	Blob       string          `json:"blob,omitempty" jsonschema:"write_file: SHA-256 of contents that are part of one of your flakes, instead of content"`
 	Executable bool            `json:"executable,omitempty" jsonschema:"write_file: set the executable bit"`
 	Name       string          `json:"name,omitempty" jsonschema:"add_input, remove_input: input name. rename_unit: new name"`
 	URL        string          `json:"url,omitempty" jsonschema:"add_input: flake reference, may be left out for well-known projects"`
@@ -219,13 +220,16 @@ func (f *Flake) repoFile(c Change) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	c.Path = p
 	if c.Do == "delete_file" {
+		if strings.HasSuffix(c.Path, "/") {
+			p += "/"
+		}
 		if !deleteFile(&f.Files, p) {
 			return "", fmt.Errorf("no file %s", p)
 		}
 		return "Removed file " + p, nil
 	}
+	c.Path = p
 	if writeFile(&f.Files, c) == "changed" {
 		return "Changed file " + p, nil
 	}
@@ -233,7 +237,7 @@ func (f *Flake) repoFile(c Change) (string, error) {
 }
 
 func writeFile(files *[]File, c Change) string {
-	next := File{Path: c.Path, Content: c.Content, Executable: c.Executable}
+	next := File{Path: c.Path, Content: c.Content, Executable: c.Executable, Blob: c.Blob}
 	for i := range *files {
 		if (*files)[i].Path == c.Path {
 			(*files)[i] = next
@@ -244,9 +248,13 @@ func writeFile(files *[]File, c Change) string {
 	return "added"
 }
 
+// deleteFile removes a file, or everything in a folder when the path ends with
+// a slash.
 func deleteFile(files *[]File, p string) bool {
 	n := len(*files)
-	*files = slices.DeleteFunc(*files, func(f File) bool { return f.Path == p })
+	*files = slices.DeleteFunc(*files, func(f File) bool {
+		return f.Path == p || strings.HasSuffix(p, "/") && strings.HasPrefix(f.Path, p)
+	})
 	return len(*files) != n
 }
 

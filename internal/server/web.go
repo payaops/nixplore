@@ -23,10 +23,21 @@ type data = map[string]any
 
 // on registers a page or an action. Errors become a message for the person.
 func (s *Server) on(m *http.ServeMux, pattern string, h func(w http.ResponseWriter, r *http.Request) error) {
+	s.onSized(m, pattern, "", h)
+}
+
+// onSized is like on, for forms whose files may be as large as those of an
+// operation.
+func (s *Server) onSized(m *http.ServeMux, pattern, op string, h func(w http.ResponseWriter, r *http.Request) error) {
 	m.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
-			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-			if err := r.ParseMultipartForm(1 << 20); err != nil && !errors.Is(err, http.ErrNotMultipart) {
+			limit := bodyLimit(r, op)
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
+			memory := int64(1 << 20)
+			if limit > maxBody {
+				memory = limit // a folder comes as one long value
+			}
+			if err := r.ParseMultipartForm(memory); err != nil && !errors.Is(err, http.ErrNotMultipart) {
 				s.fail(w, r, &app.Problem{Code: app.Invalid, Message: "the form could not be read: " + err.Error()})
 				return
 			}
@@ -94,7 +105,7 @@ func (s *Server) webRoutes(m *http.ServeMux) {
 	s.on(m, "POST /logout", s.logout)
 	s.on(m, "GET /new", s.newPage)
 	s.on(m, "POST /new", s.newFlake)
-	s.on(m, "POST /new/import", s.importFlake)
+	s.onSized(m, "POST /new/import", "import_flake", s.importFlake)
 	s.on(m, "GET /jobs", s.jobs)
 	s.on(m, "GET /jobs/{id}", s.job)
 	s.on(m, "GET /jobs/{id}/more", s.jobMore)
@@ -362,14 +373,14 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		usage, err := run[*app.Usage](s, r, "get_usage", data{})
-		if err != nil {
-			return err
-		}
 		out["Clouds"], out["Servers"], out["Minutes"] = clouds.Clouds, servers.Servers, s.app.Limits.Minutes
-		if usage.Limited() || usage.On != "" {
-			out["Usage"] = usage
-		}
+	}
+	usage, err := run[*app.Usage](s, r, "get_usage", data{})
+	if err != nil {
+		return err
+	}
+	if usage.Limited() || usage.On != "" {
+		out["Usage"] = usage
 	}
 	s.page(w, http.StatusOK, "settings", s.view(w, r, "Settings", out))
 	return nil
@@ -396,7 +407,7 @@ func (s *Server) changeSettings(w http.ResponseWriter, r *http.Request) error {
 		to += "#connections"
 		var d app.Done
 		if d, err = run[app.Done](s, r, "disconnect_account", data{"service": r.FormValue("service")}); err == nil {
-			say(w, "success", "%s. Repositories there stay, but get no new releases.", d.Done)
+			say(w, "success", "%s", d.Done)
 		}
 	case "cloud-connect":
 		to += "#servers"
