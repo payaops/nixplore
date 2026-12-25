@@ -451,6 +451,7 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 .wide-terms { margin-bottom: 24px; }
 .ops { width: 100%; }
 .ops td:nth-child(2) { min-width: 220px; }
+.ops td:nth-child(3) { white-space: pre-line; }
 .guide { margin-bottom: 16px; }
 .guide > summary { cursor: pointer; font-weight: 600; }
 .guide:not([open]) > summary { border-bottom: 0; border-radius: 5px; }

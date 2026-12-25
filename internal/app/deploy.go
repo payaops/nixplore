@@ -36,10 +36,11 @@ func init() {
 	register(Op{Name: "inspect_machine", Title: "Look at a machine", Group: "Deployment", Use: "deploy inspect HOST", Scope: store.BuildScope, Idempotent: true, Open: true,
 		Description: "Connects to a machine over SSH and reports its system, disks, memory and whether Nix is installed. Changes nothing."}, (*App).InspectMachine)
 	register(Op{Name: "deploy", Title: "Deploy", Group: "Deployment", Use: "deploy run FLAKE [UNIT]", Scope: store.BuildScope, Destructive: true, Open: true,
-		Description: "Puts a unit to use. Methods: ssh switches another machine and installs Nix there first when it is missing; a NixOS machine that cannot be " +
-			"reached afterwards returns to its old configuration. erase replaces the whole system of another Linux machine with NixOS and deletes all of its data, " +
-			"confirm has to repeat the host. this-machine switches the computer of the person who runs nixplore on it, a website refuses it. vm starts a NixOS system in a virtual machine. " +
-			"Returns a job. See plan_deployment for what fits."}, (*App).Deploy)
+		Description: "Installs a unit on a computer. Returns a job. plan_deployment lists the methods that fit.\n" +
+			"- ssh: switches another machine over SSH, and installs Nix there if it is missing. A NixOS machine that cannot be reached afterwards goes back to its old configuration.\n" +
+			"- erase: replaces the system of another Linux machine with NixOS. This deletes all of its data, so confirm has to repeat the host.\n" +
+			"- this-machine: switches the computer that nixplore runs on. Only with nixplore on your own computer, not on a website.\n" +
+			"- vm: tries a NixOS system in a virtual machine. Also only with nixplore on your own computer."}, (*App).Deploy)
 }
 
 // Method is a way to deploy.
