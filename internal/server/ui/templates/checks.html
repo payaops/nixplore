@@ -3,7 +3,7 @@
 <div class="stack">
   <div class="box" id="problems"><div class="box-head"><h2 class="grow">Mistakes and hints</h2>{{if .Data.F.Findings}}<form method="post" action="{{$f.Base}}/do/fix"><button class="btn sm">{{icon "tools"}} Fix what is clear</button></form>{{end}}</div>
     {{if $f.Findings}}{{template "findings" dict "Base" $f.Base "Findings" $f.Findings "Editable" $f.Editable "Unit" "" "Back" (print $f.Base "/checks")}}
-    {{else}}<div class="box-row">{{icon "check-circle-fill" "success"}}<span>No problems found in the configuration.</span></div>{{end}}</div>
+    {{else}}<div class="box-row">{{icon "check-circle-fill" "success"}}<span>No problems found so far. Only a check with Nix finds every mistake.</span></div>{{end}}</div>
   <form class="box" method="post" action="{{$f.Base}}/do/check"><div class="box-head"><h2>Check it with Nix</h2></div><div class="box-body">
     <div class="levels">
       <label class="choice"><input type="radio" name="until" value="eval" checked><span class="grow"><b>Validate</b><small>Generate the code, lock the inputs and evaluate everything. Takes seconds.</small></span></label>

@@ -4,6 +4,7 @@
 <nav class="sticky" aria-label="Settings"><ul class="menu-list across">
   <li><a href="#account" hx-boost="false">{{icon "person"}} Account</a></li>
   <li><a href="#connections" hx-boost="false">{{icon "mirror"}} Connected accounts</a></li>
+  {{if $me.SSHKey}}<li><a href="#ssh" hx-boost="false">{{icon "key"}} SSH key</a></li>{{end}}
   {{if .Data.Clouds}}<li><a href="#servers" hx-boost="false">{{icon "rocket"}} Servers in the cloud</a></li>{{end}}
   {{if .Data.Usage}}<li><a href="#limits" hx-boost="false">{{icon "clock"}} Limits</a></li>{{end}}
   <li><a href="#tokens" hx-boost="false">{{icon "key"}} Access tokens</a></li>
@@ -42,6 +43,10 @@
       {{if and .Web (not .Push) (or .Mirrors (not .SignIn))}}<a class="btn sm" href="/settings/connect/{{.Service}}" hx-boost="false">Connect</a>{{end}}
       {{if .Login}}<form method="post" action="/settings/disconnect"><input type="hidden" name="service" value="{{.Service}}"><button class="btn sm red">Disconnect</button></form>{{end}}</div>{{end}}
   </section>
+  {{with $me.SSHKey}}<section class="box" id="ssh">
+    <div class="box-head"><h2>SSH key</h2></div>
+    <div class="box-body stack-sm"><p class="muted">This key opens your machines when you install or update them over SSH. Add it to <code>~/.ssh/authorized_keys</code> of the account there, or enter a password each time.</p>{{template "cmd" .}}</div>
+  </section>{{end}}
   {{if .Data.Clouds}}<section class="box" id="servers">
     <div class="box-head"><h2>Servers in the cloud</h2></div>
     <div class="box-body"><p class="muted">Connect your account at a provider, and nixplore can rent a server there and install a system on it. You choose the size and confirm the price each time, and the provider sends you the bill.</p></div>

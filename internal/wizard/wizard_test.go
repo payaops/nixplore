@@ -419,7 +419,7 @@ func TestQuestions(t *testing.T) {
 				if seen[f.ID] {
 					t.Errorf("%s asks %s twice", w.ID, f.ID)
 				}
-				for _, c := range append(slices.Clone(f.ShowIf), s.ShowIf...) {
+				for _, c := range slices.Concat(f.ShowIf, f.RequiredIf, s.ShowIf) {
 					if !seen[c.Field] && c.Field != targetUnit && c.Field != runningServer {
 						t.Errorf("%s: %s depends on %s, which comes later", w.ID, f.ID, c.Field)
 					}

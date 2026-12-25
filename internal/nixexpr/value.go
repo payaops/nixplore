@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -24,6 +26,37 @@ func ParseJSON(data []byte) (Expr, error) {
 		return nil, fmt.Errorf("unexpected data after the JSON value")
 	}
 	return FromValue(v)
+}
+
+// IncompleteJSON finds mistakes in the code that is part of a JSON value, see
+// Incomplete.
+func IncompleteJSON(data []byte) error {
+	var v any
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	var look func(v any) error
+	look = func(v any) error {
+		switch v := v.(type) {
+		case []any:
+			for _, x := range v {
+				if err := look(x); err != nil {
+					return err
+				}
+			}
+		case map[string]any:
+			if code, ok := v[RawKey].(string); ok {
+				return Incomplete(code)
+			}
+			for _, k := range slices.Sorted(maps.Keys(v)) {
+				if err := look(v[k]); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	return look(v)
 }
 
 // FromValue converts plain Go data, as produced by encoding/json, to an

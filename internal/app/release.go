@@ -142,8 +142,10 @@ func (a *App) CreateRelease(ctx context.Context, in ReleaseRequest) (*JobView, e
 		var rel store.Release
 		if err := r.Do(ctx, "release", func(log func(string)) (string, error) {
 			var err error
-			rel, err = a.commit(ctx, p, in)
-			return rel.Tag(), err
+			if rel, err = a.commit(ctx, p, in); err != nil {
+				return "", err
+			}
+			return rel.Tag(), nil
 		}); err != nil {
 			return nil, err
 		}

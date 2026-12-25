@@ -67,6 +67,7 @@ type Me struct {
 	Scope    store.Scope `json:"scope" jsonschema:"what this login may do"`
 	CanBuild bool        `json:"can_build" jsonschema:"whether Nix can be used on this machine"`
 	Nix      string      `json:"nix,omitempty" jsonschema:"version of Nix on this machine"`
+	SSHKey   string      `json:"ssh_key,omitempty" jsonschema:"public key for logins to machines over SSH; add it to ~/.ssh/authorized_keys there"`
 	BuildsOn string      `json:"builds_on,omitempty" jsonschema:"what each build runs on, when that is not this machine"`
 	Version  string      `json:"nixplore"`
 }
@@ -81,6 +82,12 @@ func (a *App) WhoAmI(ctx context.Context, _ none) (*Me, error) {
 	m.CanBuild = a.canNix() && x.Allowed(store.BuildScope)
 	if a.Builds != nil {
 		m.BuildsOn = a.Builds.Title()
+	}
+	if !x.Local && x.Allowed(store.BuildScope) { // others cannot deploy, and the person here uses their own keys
+		var err error
+		if _, m.SSHKey, err = a.identity(x.User); err != nil {
+			return nil, err
+		}
 	}
 	return m, nil
 }

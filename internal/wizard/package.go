@@ -38,7 +38,7 @@ func init() {
 					Help: "How the project marks this version. ${version} stands for the version above."},
 			}},
 			{ID: "about", Title: "About", Fields: []Field{
-				{ID: "name", Label: "Name", Type: Text, Check: "flake", Help: "Taken from the address if you leave it empty."},
+				{ID: "name", Label: "Name", Type: Text, Check: "flake", RequiredIf: script, Help: "A script needs one. Otherwise it is taken from the address or the flake if you leave it empty."},
 				{ID: "description", Label: "Short description", Type: Text, Placeholder: "Command-line hex viewer"},
 				{ID: "homepage", Label: "Website", Type: Text, Check: "url", ShowIf: source},
 				{ID: "license", Label: "License", Type: Text, List: "licenses", ShowIf: source, Placeholder: "mit"},
@@ -96,9 +96,6 @@ func buildPackage(b *build) error {
 	switch {
 	case p.Builder == "script":
 		p.Version, p.Script, p.Inputs = "", b.Str("script"), b.List("tools")
-		if name == "" {
-			return FieldErrors{"name": "this is required"}
-		}
 	case address == "":
 		p.Source = model.Source{Type: "local", Path: b.Str("folder")}
 		if name == "" {

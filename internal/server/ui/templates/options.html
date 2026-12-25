@@ -1,4 +1,5 @@
 {{define "main"}}{{$q := .Data.Q}}
+<h1 class="unseen">{{.Title}}</h1>
 {{template "search-tabs" dict "Q" $q.Query "Release" $q.Release "Now" $q.Source "Sources" .Data.Sources}}
 <div class="cols menu">
 <aside>

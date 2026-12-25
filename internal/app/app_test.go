@@ -180,6 +180,9 @@ func TestFlakeLife(t *testing.T) {
 	if !strings.Contains(string(again.Error), "nothing has changed since v1") {
 		t.Errorf("second release: %s", again.Error)
 	}
+	if last := again.Steps[len(again.Steps)-1]; last.Status != store.Failed || !strings.Contains(last.Note, "nothing has changed") {
+		t.Errorf("the step of the second release: %+v", last)
+	}
 	if none := call[*EditResult](t, a, ctx, "edit_flake", `{"flake":"web","changes":[{"do":"add_packages","names":["htop"]}]}`); !none.Unchanged || none.Rev != 5 {
 		t.Errorf("an edit without effect: %+v", none)
 	}

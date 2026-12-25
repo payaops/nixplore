@@ -51,9 +51,14 @@ func TestCheckExpr(t *testing.T) {
 		"{ pkgs, ... }@args: pkgs", `"a ${toString (1 + 2)} b"`, "''\n  a ${b} ''${c}\n''", "assert true; 1",
 		"if a == b then 1 else 2", "/* note */ 1", "# note\n1", "<nixpkgs>", "./a/b.nix", "a.b or c", "[ (f x) ]",
 		"let f = { a ? 1 }: a; in with x; f { a = 2; }", "https://example.org/x?y=z",
+		"let in 1",
+		"{ a ? 1, b ? let c = 1; in c, ... }: a", "{ a = /* one */ 1; # two\n }", "[ (a: -1) ]", "let inherit (a) b; in b", "{ a = b.c or d; inherit; }",
 	} {
 		if err := CheckExpr(ok); err != nil {
 			t.Errorf("CheckExpr(%q): %v", ok, err)
+		}
+		if err := Incomplete(ok); err != nil {
+			t.Errorf("Incomplete(%q): %v", ok, err)
 		}
 	}
 	for _, bad := range []string{
@@ -71,6 +76,35 @@ func TestCheckExpr(t *testing.T) {
 		if err := CheckFile(bad); err == nil {
 			t.Errorf("CheckFile(%q) passed", bad)
 		}
+	}
+}
+
+// Code that is only incomplete passes CheckExpr, so that flakes with it open.
+func TestIncomplete(t *testing.T) {
+	for _, bad := range []string{
+		"{ a = ; }", "{ a = 1 }", "{ a = 1 b = 2; }", "{ a = 1; b 2; }", "let a = 1 in a", "1 +", "[ (a ++ ) ]", "if a then else 1", "{ a = with b }", "x:", "{ inherit a }", "let a = 1; b", "(let a = 1; a)",
+	} {
+		if err := Incomplete(bad); err == nil {
+			t.Errorf("Incomplete(%q) passed", bad)
+		}
+		if err := CheckFile(bad); err == nil {
+			t.Errorf("CheckFile(%q) passed", bad)
+		}
+	}
+	for _, ok := range []string{
+		"x: with let a = 1; b = 2; in { inherit a; }; { inherit (x) c; d = assert a; -a; ${a} = !a; }", "let { body = 1; }",
+	} {
+		if err := Incomplete(ok); err != nil {
+			t.Errorf("Incomplete(%q): %v", ok, err)
+		}
+	}
+	for _, old := range []string{"{ a = ; }", "{ a = 1 b = 2; }"} {
+		if err := CheckExpr(old); err != nil {
+			t.Errorf("CheckExpr(%q): %v", old, err)
+		}
+	}
+	if err := IncompleteJSON([]byte(`{"a":[1,{"$nix":"{ b = ; }"}]}`)); err == nil {
+		t.Error("code inside of a value is not checked")
 	}
 }
 

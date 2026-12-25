@@ -263,7 +263,7 @@ func fill(f url.Values, wiz *wizard.Wizard, given map[string]string) {
 			name := "a." + x.ID
 			if v, ok := given[x.ID]; ok && slices.Contains(strings.Split(f.Get("shown"), ","), x.ID) {
 				f.Set(name, v)
-			} else if f.Has(name) && f.Get(name) == "" && x.Required {
+			} else if f.Has(name) && f.Get(name) == "" && (x.Required || len(x.RequiredIf) > 0) {
 				f.Set(name, samples[x.ID])
 			}
 		}

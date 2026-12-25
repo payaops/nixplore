@@ -5,6 +5,7 @@
   {{range .Data.Groups}}<h2 class="mt mb-sm">{{.Title}}</h2><div class="grid">{{range .Cards}}{{template "wizard-card" .}}{{end}}</div>{{end}}
   <p class="mt muted">Do you have a configuration already? <a href="/new#import">Import it</a>. Or <a href="/new#empty">start with an empty flake</a>.</p>
 {{else}}
+<h1 class="unseen">Your flakes</h1>
 <div class="cols side">
   <section>
     {{template "index-note" .Data.Index}}

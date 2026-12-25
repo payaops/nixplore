@@ -73,6 +73,7 @@ svg.icon.big { width: 24px; height: 24px; }
 .row.wrap { flex-wrap: wrap; }
 .row.top { align-items: flex-start; }
 .grow { flex: 1; min-width: 0; }
+.row > input, .row > .row { min-width: 0; }
 .end { margin-left: auto; }
 .stack > * + *, .stack > dl.facts:not(:first-child) { margin-top: 16px; }
 .stack-sm > * + * { margin-top: 8px; }
@@ -84,6 +85,7 @@ svg.icon.big { width: 24px; height: 24px; }
 .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .break { overflow-wrap: anywhere; }
 .pre { white-space: pre-wrap; }
+.unseen { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* for screen readers */
 
 /* Page */
 .header { display: flex; align-items: center; gap: 12px; padding: 12px 24px; background: var(--bg-inset); border-bottom: 1px solid var(--border-muted); }
@@ -151,12 +153,14 @@ main.narrow { max-width: 480px; }
 /* Boxes */
 .box { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
 .box + .box { margin-top: 16px; }
+.cols > .box + .box { margin-top: 0; }
 .box-head { display: flex; align-items: center; gap: 8px; padding: 12px 16px; background: var(--bg-subtle); border-bottom: 1px solid var(--border); border-radius: 5px 5px 0 0; }
 .box-head:last-child { border-bottom: 0; border-radius: 5px; }
 .box-head h2, .box-head h3 { font-size: 14px; }
 .box-body { padding: 16px; }
 .box-row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--border-muted); }
 .box-row:first-child { border-top: 0; }
+.box-row > .grow { overflow-wrap: anywhere; }
 .box-row.top { align-items: flex-start; }
 .box-row.link:hover { background: var(--bg-subtle); }
 .box-foot { padding: 12px 16px; border-top: 1px solid var(--border-muted); background: var(--bg-subtle); border-radius: 0 0 5px 5px; }
@@ -228,7 +232,7 @@ a.card:hover { border-color: var(--accent); text-decoration: none; background: v
 .flash p:last-child, .flash ul:last-child { margin-bottom: 0; }
 .blank { padding: 32px; text-align: center; border: 1px solid var(--border); border-radius: var(--radius); }
 .blank > svg { color: var(--fg-muted); margin-bottom: 8px; }
-.blank h3 { font-size: 20px; margin-bottom: 4px; }
+.blank h1, .blank h3 { font-size: 20px; margin-bottom: 4px; }
 .box .blank { border: 0; }
 
 /* Forms */
@@ -483,6 +487,7 @@ section[id], form[id], div[id] { scroll-margin-top: 16px; }
   main { padding: 16px; }
   #flash { padding: 0 16px; }
   .hide-small { display: none; }
+  table.data { display: block; overflow-x: auto; }
 }
 
 /* ---------- limits ---------- */

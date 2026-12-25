@@ -192,8 +192,8 @@ func (s *Server) piece(w http.ResponseWriter, data any, names ...string) {
 func (s *Server) problemPage(w http.ResponseWriter, r *http.Request, p *app.Problem, code int) {
 	h := w.Header()
 	if r.Header.Get("HX-Request") != "" && (r.Method != http.MethodGet || r.Header.Get("HX-Boosted") == "") {
-		if p.Code == app.Unauthorized && app.ActorFrom(r.Context()).User == nil {
-			h.Set("HX-Redirect", "/login") // the session has ended
+		if app.ActorFrom(r.Context()).User == nil && (p.Code == app.Unauthorized || p.Code == app.NotFound && private(r)) {
+			h.Set("HX-Redirect", "/login"+returnTo(r)) // the session has ended
 			return
 		}
 		h.Set("HX-Retarget", "#flash")
@@ -218,6 +218,21 @@ func (s *Server) problemPage(w http.ResponseWriter, r *http.Request, p *app.Prob
 		title = "Something went wrong"
 	}
 	s.page(w, code, "problem", s.view(w, r, title, p))
+}
+
+// private reports whether an address may exist for somebody who is logged in.
+// Visitors only hear that there is nothing.
+func private(r *http.Request) bool {
+	return r.PathValue("flake") != "" || strings.HasPrefix(r.URL.Path, "/jobs/")
+}
+
+// returnTo makes the login return to the page that sent a request.
+func returnTo(r *http.Request) string {
+	u, err := url.Parse(r.Header.Get("HX-Current-URL"))
+	if err != nil || u.Path == "" || u.Path == "/" {
+		return ""
+	}
+	return "?next=" + url.QueryEscape(u.RequestURI())
 }
 
 func formatter(numbers bool) *htmlformat.Formatter {
