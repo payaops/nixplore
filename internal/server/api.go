@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"mime"
 	"net/http"
 	"slices"
@@ -37,7 +38,7 @@ func bodyLimit(r *http.Request, op string) int64 {
 func (s *Server) apiRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1", s.apiList)
 	m.HandleFunc("GET /api/v1/openapi.json", func(w http.ResponseWriter, r *http.Request) {
-		doc := openapi()
+		doc := openapi(documented(app.ActorFrom(r.Context())))
 		doc["servers"] = []any{map[string]any{"url": s.base(r) + "/api/v1"}}
 		writeJSON(w, http.StatusOK, doc)
 	})
@@ -169,10 +170,22 @@ type Operation struct {
 	Input       *jsonschema.Schema `json:"input"`
 }
 
-// Operations describes everything the API can do.
-func Operations() []Operation {
-	var out []Operation
+// documented lists the operations that the website explains to somebody. Those
+// for administrators are only shown to administrators.
+func documented(who app.Actor) []*app.Op {
+	var out []*app.Op
 	for _, o := range app.Ops() {
+		if o.Scope != store.AdminScope || who.Allowed(store.AdminScope) {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// Operations describes operations of the API.
+func Operations(ops []*app.Op) []Operation {
+	var out []Operation
+	for _, o := range ops {
 		out = append(out, Operation{o.Name, o.Title, o.Description, o.Group, "nixplore " + o.Use, string(o.Scope), o.ReadOnly(), o.Destructive, o.In})
 	}
 	return out
@@ -182,16 +195,18 @@ func (s *Server) apiList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"about":      "POST /api/v1/NAME with a JSON object performs an operation. Operations that only read also work with GET and query parameters. Log in with the header Authorization: Bearer TOKEN.",
 		"openapi":    s.base(r) + "/api/v1/openapi.json",
-		"operations": Operations(),
+		"operations": Operations(documented(app.ActorFrom(r.Context()))),
 	})
 }
 
 // openapi describes the API for tools that generate clients.
-func openapi() map[string]any {
-	doc := map[string]any{}
-	for k, v := range openapiBase() {
-		doc[k] = v
+func openapi(ops []*app.Op) map[string]any {
+	doc := maps.Clone(openapiBase())
+	all, paths := doc["paths"].(map[string]any), map[string]any{}
+	for _, o := range ops {
+		paths["/"+o.Name] = all["/"+o.Name]
 	}
+	doc["paths"] = paths
 	return doc
 }
 

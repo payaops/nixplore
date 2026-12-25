@@ -128,6 +128,25 @@ func (s *site) share(name string, v store.Visibility) *app.ShareResult {
 	return r
 }
 
+// The operations for administrators are only explained to administrators.
+func TestAdminDocs(t *testing.T) {
+	s := start(t, true)
+	pages := []string{"/help", "/api/v1", "/api/v1/openapi.json"}
+	admin := []string{"list_users", "create_user", "update_user", "delete_user", "sync_index"}
+	s.user("kim", "")
+	kim, boss := s.browser(), s.browser()
+	kim.post("/login", "name", "kim", "password", "correct horse battery").is(200)
+	if _, err := s.app.CreateUser(s.ctx, app.UserRequest{Name: "boss", Password: "correct horse battery", Role: store.Admin}); err != nil {
+		t.Fatal(err)
+	}
+	boss.post("/login", "name", "boss", "password", "correct horse battery").is(200)
+	for _, x := range pages {
+		s.browser().get(x).is(200).has("create_flake", "create_token").hasNot(admin...)
+		kim.get(x).is(200).has("create_flake", "create_token").hasNot(admin...)
+		boss.get(x).is(200).has(admin...)
+	}
+}
+
 func TestAPI(t *testing.T) {
 	s := start(t, false)
 	read, write, all := s.token(store.ReadScope), s.token(store.WriteScope), s.token(store.AdminScope)
