@@ -501,7 +501,7 @@ func (s *Server) help(w http.ResponseWriter, r *http.Request) error {
 		Ops   []*app.Op
 	}
 	var groups []group
-	for _, o := range app.Ops() {
+	for _, o := range documented(app.ActorFrom(r.Context())) {
 		if len(groups) == 0 || groups[len(groups)-1].Title != o.Group {
 			groups = append(groups, group{Title: o.Group})
 		}

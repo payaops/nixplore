@@ -120,7 +120,7 @@ func (c *cli) extras(root *cobra.Command) {
 		run: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
 				if c.json {
-					return c.print(server.Operations())
+					return c.print(server.Operations(app.Ops()))
 				}
 				for _, g := range app.Groups {
 					c.section(g)
