@@ -96,9 +96,16 @@ type progress struct {
 	shown map[string]store.Status
 	logs  map[string][]string
 	step  string
+	place string
 }
 
 func (p *progress) show(v *app.JobView) {
+	if place := ""; v.Queue != nil {
+		if place = v.Queue.String(); place != p.place {
+			fmt.Fprintln(p.c.err, p.s.dim(place))
+		}
+		p.place = place
+	}
 	p.steps(v, true)
 	for _, l := range v.Log {
 		p.log(l)

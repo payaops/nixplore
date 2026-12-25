@@ -3,8 +3,12 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"nixplore/internal/app"
 	"nixplore/internal/cloud"
@@ -103,7 +107,38 @@ func TestCloudForms(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.post("/ben/srv/do/check", "until", "eval").is(429).has("1 of your jobs")
+
+	// The page of a job says what it waits for.
+	s.app.Limits.Waiting = 0
+	wait := b.post("/ben/srv/do/check", "until", "vet").is(200).has("Waiting for another job of yours to finish", "you can close this page")
+	b.part("GET", wait.Path+"/more?seen=old&steps=1").is(200).has("Waiting for another job of yours", `id="job-queue" hx-swap-oob="true"`)
+	other := boss.post("/new", "name", "own", "channel", "nixos-26.11").is(200)
+	boss.post(other.Path+"/do/check", "until", "vet").is(200)
 	close(hold)
+	if _, err := s.app.Jobs.Wait(s.ctx, 3); err != nil {
+		t.Fatal(err)
+	}
+	b.get(wait.Path).is(200).hasNot("Waiting for", "you can close this page")
+
+	// Images say when they are deleted.
+	image, err := s.app.Store.CreateJob(s.ctx, store.Job{UserID: u.ID, FlakeID: x.ID, Kind: "image", Title: "Build web as an image"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	image.Status, image.Result = store.Succeeded, []byte(`{"flake":"ben/srv","unit":"nixos/web","format":"iso","out":"/x","files":[{"path":"/x/web.iso","url":"https://nix.example.org/ben/srv/results/nixos-web-iso/web.iso","mib":700}]}`)
+	image.Finished = time.Now()
+	if err := s.app.Store.UpdateJob(s.ctx, image); err != nil {
+		t.Fatal(err)
+	}
+	at = fmt.Sprintf("/jobs/%d", image.ID)
+	b.get(at).is(200).has("The image was deleted", `href="/ben/srv/nixos/web#images"`).hasNot("web.iso")
+	dir := filepath.Join(s.app.Dir, "results", fmt.Sprint(x.ID), "nixos-web-iso")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b.get(at).is(200).has("The image is ready", "web.iso", "Download it before "+time.Now().Add(7*24*time.Hour).Format("Jan 2, 2006"))
+	b.get("/ben/srv/nixos/web").is(200).has(`id="images"`, "for 7 days after it was built")
+	b.get("/settings").is(200).has("<dt>Flakes</dt><dd>2 of 100</dd>")
 
 	eve := s.browser()
 	eve.post("/login", "name", "eve", "password", "another long password").is(200)

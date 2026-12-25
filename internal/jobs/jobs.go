@@ -4,6 +4,7 @@ package jobs
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,11 +29,20 @@ import (
 // the job.
 var ErrCancelled = errors.New("cancelled")
 
+// ErrStopped is the cause of a context that ended because nixplore stops.
+var ErrStopped = errors.New("nixplore was stopped")
+
+const interrupted = "nixplore was stopped while the job was running. Start it again."
+
 // Manager starts jobs.
 type Manager struct {
-	store *store.Store
-	dir   string
-	slots chan struct{}
+	store    *store.Store
+	dir      string
+	parallel int
+	// Keep says whether a job that was interrupted by the end of the server can start
+	// again. Then it goes back to the queue, and the next Recover returns
+	// it. Without it such jobs fail.
+	Keep func(*store.Job) bool
 	// Describe turns an error into what is stored with a failed job.
 	Describe func(error) any
 
@@ -41,28 +51,46 @@ type Manager struct {
 	wg   sync.WaitGroup
 	mu   sync.Mutex
 	runs map[int64]*Run
-	busy map[int64]int // running jobs by account
-	free chan struct{} // closed when a job of anybody ends
+	// Jobs that run Nix and quick ones have a place of their own each, so that
+	// nobody waits for a build to push to a mirror.
+	queue []*Run       // jobs that wait, the oldest first
+	taken map[bool]int // running jobs, by whether they run Nix
+	busy  map[turns]int
+}
+
+// turns counts the running jobs of an account.
+type turns struct {
+	user   int64
+	builds bool
 }
 
 // New creates a manager that writes logs to dir and runs a limited number of
 // jobs at the same time.
 func New(s *store.Store, dir string, parallel int) *Manager {
 	ctx, stop := context.WithCancelCause(context.Background())
-	return &Manager{store: s, dir: dir, slots: make(chan struct{}, max(1, parallel)), base: ctx, stop: stop, runs: map[int64]*Run{}, busy: map[int64]int{}, free: make(chan struct{}),
+	return &Manager{store: s, dir: dir, parallel: max(1, parallel), base: ctx, stop: stop, runs: map[int64]*Run{}, taken: map[bool]int{}, busy: map[turns]int{},
 		Describe: func(err error) any { return map[string]string{"message": err.Error()} }}
 }
 
-// Recover marks jobs as failed whose process is gone. The server calls it
-// before it starts jobs of its own.
-func (m *Manager) Recover(ctx context.Context) error {
+// Recover looks after jobs whose process is gone. It returns those that can
+// start again, the oldest first, and marks the others as failed. The server
+// calls it before it starts jobs of its own.
+func (m *Manager) Recover(ctx context.Context) ([]*store.Job, error) {
 	jobs, err := m.store.ActiveJobs(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var again []*store.Job
 	for _, j := range jobs {
-		if j.PID != os.Getpid() && syscall.Kill(j.PID, 0) == nil {
+		if j.PID > 0 && j.PID != os.Getpid() && syscall.Kill(j.PID, 0) == nil {
 			continue // started by the command line, still at work
+		}
+		if err := m.store.DropUsage(ctx, j.ID); err != nil {
+			return nil, err
+		}
+		if m.Keep != nil && m.Keep(j) {
+			again = append(again, j)
+			continue
 		}
 		j.Status, j.Finished = store.Failed, time.Now()
 		for i := range j.Steps {
@@ -70,21 +98,29 @@ func (m *Manager) Recover(ctx context.Context) error {
 				j.Steps[i].Status = store.Cancelled
 			}
 		}
-		j.Error, _ = json.Marshal(map[string]string{"message": "nixplore was stopped while the job was running. Start it again."})
-		if err := errors.Join(m.store.UpdateJob(ctx, j), m.store.DropUsage(ctx, j.ID)); err != nil {
-			return err
+		j.Error, _ = json.Marshal(map[string]string{"message": interrupted})
+		if err := m.store.UpdateJob(ctx, j); err != nil {
+			return nil, err
 		}
 	}
-	ids, err := m.store.PruneJobs(ctx, 1000)
+	return again, nil
+}
+
+// kept is how many jobs stay in the history.
+const kept = 1000
+
+// Prune deletes the oldest jobs with their logs.
+func (m *Manager) Prune(ctx context.Context) error {
+	ids, err := m.store.PruneJobs(ctx, kept)
 	for _, id := range ids {
 		os.Remove(m.path(id))
 	}
 	return err
 }
 
-// Close cancels all jobs of this process and waits for them.
+// Close stops all jobs of this process and waits for them.
 func (m *Manager) Close() {
-	m.stop(errors.New("nixplore was stopped"))
+	m.stop(ErrStopped)
 	m.wg.Wait()
 }
 
@@ -99,7 +135,7 @@ type Spec struct {
 	Steps       []store.Step
 	Builds      bool // runs Nix, so it counts for the minutes of the account
 	// PerUser is how many jobs of the account may run at the same time, 0 for
-	// any number.
+	// any number. Jobs that run Nix and others count separately.
 	PerUser int
 	// Begin runs when it is the turn of the job. The returned time is the most
 	// the job may take, 0 for no limit.
@@ -107,6 +143,10 @@ type Spec struct {
 	// Done runs when the job is over, also when it never started because it was
 	// cancelled while it waited.
 	Done func()
+	// Request is stored with the job, for starting it again. See Manager.Keep.
+	Request string
+	// Again is the job to start again; nil for a new one.
+	Again *store.Job
 }
 
 // Start runs work in the background. Its context ends when the job is
@@ -118,21 +158,39 @@ func (m *Manager) Start(ctx context.Context, spec Spec, work func(context.Contex
 	for i := range spec.Steps {
 		spec.Steps[i].Status = store.Queued
 	}
-	job, err := m.store.CreateJob(ctx, store.Job{UserID: spec.User, FlakeID: spec.Flake, Kind: spec.Kind, Title: spec.Title, Steps: spec.Steps, PID: os.Getpid()})
+	next := store.Job{UserID: spec.User, FlakeID: spec.Flake, Kind: spec.Kind, Title: spec.Title, Steps: spec.Steps, PID: os.Getpid(), Request: spec.Request}
+	var job *store.Job
+	var err error
+	if spec.Again != nil {
+		next.ID = spec.Again.ID
+		job, err = m.store.RestartJob(ctx, next)
+	} else {
+		job, err = m.store.CreateJob(ctx, next)
+	}
 	if err != nil {
 		return nil, err
 	}
 	if err := os.MkdirAll(m.dir, 0o700); err != nil {
 		return nil, err
 	}
-	log, err := os.OpenFile(m.path(job.ID), os.O_CREATE|os.O_TRUNC|os.O_WRONLY|os.O_APPEND, 0o600)
+	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	if spec.Again == nil {
+		flags |= os.O_TRUNC // otherwise the log goes on, pages know their position in it
+	}
+	log, err := os.OpenFile(m.path(job.ID), flags, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	running, cancel := context.WithCancelCause(m.base)
-	r := &Run{m: m, job: *job, spec: spec, log: log, cancel: cancel, done: make(chan struct{}), news: make(chan struct{})}
+	r := &Run{m: m, job: *job, spec: spec, log: log, size: int(m.size(job.ID)), cancel: cancel, done: make(chan struct{}), news: make(chan struct{}), turn: make(chan struct{})}
+	if r.size > 0 && len(spec.Steps) > 0 {
+		r.Logf(spec.Steps[0].ID, "nixplore was restarted, so the job starts again.")
+	}
 	m.mu.Lock()
 	m.runs[job.ID] = r
+	at, _ := slices.BinarySearchFunc(m.queue, job.ID, func(r *Run, id int64) int { return cmp.Compare(r.job.ID, id) })
+	m.queue = slices.Insert(m.queue, at, r)
+	m.next()
 	m.mu.Unlock()
 	m.wg.Add(1)
 	go func() {
@@ -162,39 +220,104 @@ func (m *Manager) Running() []int64 {
 	return slices.Collect(maps.Keys(m.runs))
 }
 
-// turn waits until a job may run. Jobs that wait for others of the same
-// person do not keep anybody else waiting.
-func (m *Manager) turn(ctx context.Context, spec Spec) bool {
-	for {
-		m.mu.Lock()
-		free := m.free
-		if spec.PerUser <= 0 || m.busy[spec.User] < spec.PerUser {
-			select {
-			case m.slots <- struct{}{}:
-				m.busy[spec.User]++
-				m.mu.Unlock()
-				return true
-			default:
-			}
-		}
-		m.mu.Unlock()
-		select {
-		case <-free:
-		case <-ctx.Done():
+// next starts the jobs whose turn it is, the oldest first. Jobs that wait for
+// others of the same person do not keep anybody else waiting. The caller holds
+// m.mu.
+func (m *Manager) next() {
+	if m.base.Err() != nil {
+		return // places become free because everything stops
+	}
+	m.queue = slices.DeleteFunc(m.queue, func(r *Run) bool {
+		who := turns{r.spec.User, r.spec.Builds}
+		if m.taken[who.builds] >= m.parallel || r.spec.PerUser > 0 && m.busy[who] >= r.spec.PerUser {
 			return false
 		}
+		m.taken[who.builds]++
+		m.busy[who]++
+		close(r.turn)
+		return true
+	})
+	for _, r := range m.queue { // their places have changed
+		r.mu.Lock()
+		r.tell()
+		r.mu.Unlock()
 	}
 }
 
-func (m *Manager) leave(user int64) {
+// wait returns true when the job may run. It has to leave afterwards.
+func (m *Manager) wait(ctx context.Context, r *Run) bool {
+	select {
+	case <-r.turn:
+		return true
+	case <-ctx.Done():
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	<-m.slots
-	if m.busy[user]--; m.busy[user] == 0 {
-		delete(m.busy, user)
+	at := slices.Index(m.queue, r)
+	if at < 0 {
+		return true // its turn came at the same moment
 	}
-	close(m.free)
-	m.free = make(chan struct{})
+	m.queue = slices.Delete(m.queue, at, at+1)
+	m.next()
+	return false
+}
+
+func (m *Manager) leave(r *Run) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	who := turns{r.spec.User, r.spec.Builds}
+	m.taken[who.builds]--
+	if m.busy[who]--; m.busy[who] == 0 {
+		delete(m.busy, who)
+	}
+	m.next()
+}
+
+// Place is where a job is in the queue.
+type Place struct {
+	Ahead int  `json:"ahead" jsonschema:"how many waiting jobs start before this one"`
+	Own   bool `json:"own,omitempty" jsonschema:"it waits for another job of the same account, which may run only so many at the same time"`
+}
+
+func (p *Place) String() string {
+	switch {
+	case p.Own:
+		return "Waiting for another job of yours to finish."
+	case p.Ahead == 0:
+		return "Waiting for a free place. This job is the next one."
+	case p.Ahead == 1:
+		return "Waiting for a free place. 1 other job starts before this one."
+	}
+	return fmt.Sprintf("Waiting for a free place. %d other jobs start before this one.", p.Ahead)
+}
+
+// Place returns where a job is in the queue, or nil when it does not wait in
+// this process.
+func (m *Manager) Place(id int64) *Place {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	at := slices.IndexFunc(m.queue, func(r *Run) bool { return r.job.ID == id })
+	if at < 0 {
+		return nil
+	}
+	me := m.queue[at]
+	// What a person cannot start yet does not go first.
+	p, more := &Place{}, map[int64]int{}
+	for _, r := range m.queue[:at] {
+		user := r.spec.User
+		if r.spec.Builds != me.spec.Builds {
+			continue
+		}
+		if r.spec.PerUser > 0 && m.busy[turns{user, r.spec.Builds}]+more[user] >= r.spec.PerUser {
+			continue
+		}
+		more[user]++
+		p.Ahead++
+	}
+	if n := me.spec.PerUser; n > 0 && m.busy[turns{me.spec.User, me.spec.Builds}]+more[me.spec.User] >= n {
+		return &Place{Own: true}
+	}
+	return p
 }
 
 // Cancel stops a job, in this process or another one.
@@ -233,11 +356,16 @@ func (m *Manager) Wait(ctx context.Context, id int64) (*store.Job, error) {
 	}
 }
 
-// Seen sums up the state of a job and its steps in a few letters. It differs as
-// soon as one of them changes.
-func Seen(j *store.Job) string {
+// Seen sums up the state of a job, its steps and its place in the queue in a
+// few letters. It differs as soon as one of them changes.
+func (m *Manager) Seen(j *store.Job) string {
 	h := fnv.New64a()
 	fmt.Fprintln(h, j.Status)
+	if j.Status == store.Queued {
+		if p := m.Place(j.ID); p != nil {
+			fmt.Fprintln(h, p.Ahead, p.Own)
+		}
+	}
 	for _, s := range j.Steps {
 		fmt.Fprintf(h, "%q %s %q\n", s.ID, s.Status, s.Note)
 	}
@@ -271,7 +399,7 @@ func (m *Manager) News(ctx context.Context, id, from int64, seen string) (*store
 		if err != nil || job.Status.Done() {
 			return job, err
 		}
-		if Seen(job) != seen || from >= 0 && m.size(id) > from {
+		if m.Seen(job) != seen || from >= 0 && m.size(id) > from {
 			select {
 			case <-ctx.Done():
 			case <-time.After(gather):
@@ -336,6 +464,7 @@ type Run struct {
 	m      *Manager
 	cancel context.CancelCauseFunc
 	done   chan struct{}
+	turn   chan struct{} // closed when the job may run
 
 	mu    sync.Mutex
 	news  chan struct{} // closed and replaced when there is something new
@@ -373,8 +502,11 @@ func (r *Run) run(ctx context.Context, work func(context.Context, *Run) (any, er
 
 	var result any
 	var err error
-	if r.m.turn(ctx, r.spec) {
-		defer r.m.leave(r.spec.User)
+	begins := r.m.wait(ctx, r)
+	if begins {
+		defer r.m.leave(r)
+	}
+	if begins && ctx.Err() == nil {
 		r.update(func(j *store.Job) { j.Status, j.Started = store.Running, time.Now() })
 		var limit time.Duration
 		if r.spec.Begin != nil {
@@ -395,7 +527,12 @@ func (r *Run) run(ctx context.Context, work func(context.Context, *Run) (any, er
 	if ctx.Err() != nil && err == nil && result == nil {
 		err = context.Cause(ctx)
 	}
+	stopped := err != nil && errors.Is(context.Cause(ctx), ErrStopped)
 	r.update(func(j *store.Job) {
+		if stopped && r.m.Keep != nil && r.m.Keep(j) {
+			j.Status, j.Started, j.PID = store.Queued, time.Time{}, 0
+			return
+		}
 		j.Finished = time.Now()
 		if result != nil {
 			j.Result, _ = json.Marshal(result)
@@ -407,6 +544,9 @@ func (r *Run) run(ctx context.Context, work func(context.Context, *Run) (any, er
 		case errors.Is(err, ErrCancelled) || errors.Is(context.Cause(ctx), ErrCancelled):
 			j.Status, rest = store.Cancelled, store.Cancelled
 			j.Error, _ = json.Marshal(map[string]string{"message": "The job was cancelled."})
+		case stopped:
+			j.Status = store.Failed
+			j.Error, _ = json.Marshal(map[string]string{"message": interrupted})
 		default:
 			j.Status = store.Failed
 			j.Error, _ = json.Marshal(r.m.Describe(err))

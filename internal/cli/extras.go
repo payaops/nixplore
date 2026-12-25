@@ -72,7 +72,7 @@ func (c *cli) extras(root *cobra.Command) {
 		f.StringVar(&x.secretFile, string(s.ID)+"-client-secret-file", "", "file with the client secret for --"+string(s.ID)+"-client-id")
 	}
 	opts.builds.flags(f)
-	f.IntVar(&opts.jobs, "jobs", 0, "number of builds and other jobs at the same time, 2 by default")
+	f.IntVar(&opts.jobs, "jobs", 0, "number of jobs that run Nix at the same time, 2 by default; quick jobs do not wait for them")
 	f.BoolVar(&cfg.NoSync, "no-sync", false, "do not refresh the search index every week")
 	f.BoolVar(&opts.noOpen, "no-open", false, "do not open the browser")
 

@@ -226,6 +226,12 @@ are the default with `signUpRole = "builder"`, and 0 switches one off:
 | `waiting` | 5 | jobs of an account that wait or run |
 | `storage` | 10240 | MiB of images for each account |
 | `keepDays` | 7 | days until images are deleted |
+| `flakes` | 100 | flakes of each account |
+
+Flakes and their releases never expire. Nix and quick jobs, such as pushing to a
+mirror, have places of their own, and the oldest job that may run starts first. The
+page of a job says how many go before it. When the service restarts, checks, builds,
+releases and pushes that waited or ran start again; deployments do not.
 
 `nixplore job usage` and the settings show what is left. An administrator can give
 one account more with `nixplore user update NAME --minutes-per-day 600`, and has no

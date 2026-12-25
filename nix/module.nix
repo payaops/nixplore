@@ -37,6 +37,7 @@ let
     limit-waiting = cfg.limits.waiting;
     limit-storage = cfg.limits.storage;
     keep-days = cfg.limits.keepDays;
+    limit-flakes = cfg.limits.flakes;
   };
 in
 {
@@ -297,12 +298,16 @@ in
             what = "Days until images are deleted, also those of administrators.";
             public = 7;
           };
+          flakes = {
+            what = "Flakes that each account can have.";
+            public = 100;
+          };
         };
 
     jobs = lib.mkOption {
       type = lib.types.ints.positive;
       default = 2;
-      description = "Number of builds and other jobs that run at the same time.";
+      description = "Number of jobs that run Nix at the same time. Others wait for their turn, the oldest first. Quick jobs, such as pushing to a mirror, do not wait for builds.";
     };
   };
 

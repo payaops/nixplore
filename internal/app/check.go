@@ -861,11 +861,15 @@ func (p *pipeline) build(ctx context.Context, u *model.Unit, log func(string)) (
 
 // resultLink is where the result of a build is kept.
 func (a *App) resultLink(f *store.Flake, u *model.Unit, format string) string {
-	name := strings.ReplaceAll(u.Ref(), "/", "-")
+	return filepath.Join(a.resultDir(f), resultName(u.Ref(), format))
+}
+
+func resultName(unit, format string) string {
+	name := strings.ReplaceAll(unit, "/", "-")
 	if format != "" {
 		name += "-" + format
 	}
-	return filepath.Join(a.resultDir(f), name)
+	return name
 }
 
 func (a *App) resultDir(f *store.Flake) string {

@@ -59,7 +59,8 @@
       {{if .Minutes}}<p><label for="minutes-used"><b>{{printf "%.0f" .Used}} of {{.Minutes}} minutes</b> of builds used in the last 24 hours</label></p><progress id="minutes-used" max="100" value="{{.Percent}}">{{.Percent}}%</progress>
       {{else}}<p><b>{{printf "%.0f" .Used}} minutes</b> of builds used in the last 24 hours, without a limit</p>{{end}}
       <dl class="facts">{{with .JobMinutes}}<dt>One job</dt><dd>{{.}} minutes at most</dd>{{end}}{{with .Jobs}}<dt>At the same time</dt><dd>{{plural . "job" "jobs"}}</dd>{{end}}{{with .Waiting}}<dt>Waiting or running</dt><dd>{{plural . "job" "jobs"}} at most</dd>{{end}}
-        <dt>Images</dt><dd>{{printf "%.0f" .Stored}} MiB{{with .StorageMiB}} of {{.}} MiB{{end}}{{with .KeepDays}}, deleted after {{plural . "day" "days"}}{{end}}</dd></dl></div>
+        <dt>Images</dt><dd>{{printf "%.0f" .Stored}} MiB{{with .StorageMiB}} of {{.}} MiB{{end}}{{with .KeepDays}}, deleted after {{plural . "day" "days"}}{{end}}</dd>
+        <dt>Flakes</dt><dd>{{.Flakes}}{{with .MostFlakes}} of {{.}}{{end}}</dd></dl></div>
   </section>{{end}}
   <section class="box" id="tokens">
     <div class="box-head"><h2>Access tokens</h2></div>

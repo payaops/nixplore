@@ -82,7 +82,7 @@
         client.succeed("nixplore add tools hello")
         assert "hello" in client.succeed("nixplore code tools shells/default/default.nix")
         client.succeed("nixplore share tools public")
-        client.succeed("curl -fsS http://server:7474/ada/tools | grep -q tools")
+        client.succeed("curl -fsS http://server:7474/ada/tools | grep tools >/dev/null")
 
     with subtest("the network for builds leads to the internet only"):
         server.succeed("systemctl start nixplore-build-network.service")

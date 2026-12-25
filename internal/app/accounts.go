@@ -359,7 +359,7 @@ func (a *App) DeleteUser(ctx context.Context, in UserRef) (Done, error) {
 		return Done{}, err
 	}
 	for _, f := range flakes {
-		err = errors.Join(err, a.removeRepo(f))
+		err = errors.Join(err, a.removeRepo(ctx, f))
 	}
 	return Done{"Deleted " + u.Name}, err
 }

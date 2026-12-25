@@ -21,9 +21,9 @@ func (s *Store) EndUsage(ctx context.Context, job int64) error {
 	return err
 }
 
-// DropUsage forgets a job that was interrupted by the server.
+// DropUsage forgets what a job used, because the server interrupted it.
 func (s *Store) DropUsage(ctx context.Context, job int64) error {
-	_, err := s.db.ExecContext(ctx, "DELETE FROM usage WHERE job_id = ? AND finished = 0", job)
+	_, err := s.db.ExecContext(ctx, "DELETE FROM usage WHERE job_id = ?", job)
 	return err
 }
 

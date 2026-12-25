@@ -204,11 +204,25 @@ func (a *App) create(ctx context.Context, doc *model.Flake, lock, from, summary 
 	if err := a.accept(ctx, doc); err != nil {
 		return nil, err
 	}
+	if most := a.limits(x).Flakes; most > 0 {
+		n, err := a.countFlakes(ctx, x.User.ID)
+		if err != nil {
+			return nil, err
+		}
+		if n >= most {
+			return nil, problem(Limited, "you have %d flakes, and %d is the most you can have. Delete one that you do not need any more", n, most)
+		}
+	}
 	f, err := a.Store.CreateFlake(ctx, x.User.ID, doc, lock, store.Private, secret.Token(""), from, summary)
 	if errors.Is(err, store.ErrExists) {
 		return nil, &Problem{Code: Conflict, Message: fmt.Sprintf("you already have a flake named %s", doc.Name), Fields: map[string]string{"name": "taken"}}
 	}
 	return f, err
+}
+
+func (a *App) countFlakes(ctx context.Context, user int64) (int, error) {
+	_, n, err := a.Store.Flakes(ctx, store.FlakeFilter{Owner: user, All: true, Limit: 1})
+	return n, err
 }
 
 // maxDoc limits the size of a flake, files included.
@@ -465,7 +479,7 @@ func (a *App) DeleteFlake(ctx context.Context, in FlakeRef) (Done, error) {
 	if err := a.Store.DeleteFlake(ctx, f.ID); err != nil {
 		return Done{}, err
 	}
-	return Done{"Deleted " + f.Ref()}, a.removeRepo(f)
+	return Done{"Deleted " + f.Ref()}, a.removeRepo(ctx, f)
 }
 
 // ForkRequest copies a flake.
