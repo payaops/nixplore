@@ -51,7 +51,8 @@ func TestCheckExpr(t *testing.T) {
 		"{ pkgs, ... }@args: pkgs", `"a ${toString (1 + 2)} b"`, "''\n  a ${b} ''${c}\n''", "assert true; 1",
 		"if a == b then 1 else 2", "/* note */ 1", "# note\n1", "<nixpkgs>", "./a/b.nix", "a.b or c", "[ (f x) ]",
 		"let f = { a ? 1 }: a; in with x; f { a = 2; }", "https://example.org/x?y=z",
-		"let in 1",
+		"x: with let a = 1; b = 2; in { inherit a; }; { inherit (x) c; d = assert a; -a; ${a} = !a; }", "let in 1", "let { body = 1; }",
+		"assert let a = 1; in a == 1; 2", "with let a = with b; c; in a; d", "(let { a = 1; body = a; })", "let a = let { body = 1; }; in a",
 		"{ a ? 1, b ? let c = 1; in c, ... }: a", "{ a = /* one */ 1; # two\n }", "[ (a: -1) ]", "let inherit (a) b; in b", "{ a = b.c or d; inherit; }",
 	} {
 		if err := CheckExpr(ok); err != nil {
@@ -64,6 +65,8 @@ func TestCheckExpr(t *testing.T) {
 	for _, bad := range []string{
 		"", "   ", "# only a comment", "1; evil = 2", "1; }", "a = 1", "(1", "1)", "[ 1", `"open`, "''open", "let a = 1;",
 		"in x", "1 # swallow", `"${"`, "{ a = 1; ] }", "with a; b; c",
+		"let { body = 1; }; evil = 2", "let { body = 1; } in 1; evil", "with let a = 1; in a; b; evil", "with let a = 1; in a; b; evil = 2",
+		"let a = with b in c; evil", "let", "with let a = 1; a; b",
 	} {
 		if err := CheckExpr(bad); err == nil {
 			t.Errorf("CheckExpr(%q) passed", bad)
@@ -89,13 +92,6 @@ func TestIncomplete(t *testing.T) {
 		}
 		if err := CheckFile(bad); err == nil {
 			t.Errorf("CheckFile(%q) passed", bad)
-		}
-	}
-	for _, ok := range []string{
-		"x: with let a = 1; b = 2; in { inherit a; }; { inherit (x) c; d = assert a; -a; ${a} = !a; }", "let { body = 1; }",
-	} {
-		if err := Incomplete(ok); err != nil {
-			t.Errorf("Incomplete(%q): %v", ok, err)
 		}
 	}
 	for _, old := range []string{"{ a = ; }", "{ a = 1 b = 2; }"} {

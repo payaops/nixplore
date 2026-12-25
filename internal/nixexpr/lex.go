@@ -286,11 +286,13 @@ func check(src string, file bool) error {
 	l := &lexer{src: src}
 	type frame struct {
 		close string
-		lets  int // open let blocks
-		semis int // `with x;` / `assert x;` still owed a semicolon
+		// open has the words that wait for something, in their order: "let" for
+		// its `in`, "with" and "assert" for their semicolon.
+		open []string
 	}
 	stack := []frame{{}}
 	n := 0
+	afterLet := false
 	for _, t := range toks {
 		if t.Kind == TokComment {
 			// A trailing comment would swallow the code printed after it.
@@ -301,16 +303,24 @@ func check(src string, file bool) error {
 		}
 		n++
 		top := &stack[len(stack)-1]
+		let := slices.Contains(top.open, "let")
+		if afterLet && t.Kind == TokOp && t.Text == "{" { // let { … } is an old form without `in`
+			top.open = top.open[:len(top.open)-1]
+		}
+		afterLet = t.Kind == TokKeyword && t.Text == "let"
 		switch {
-		case t.Kind == TokKeyword && t.Text == "let":
-			top.lets++
+		case afterLet:
+			top.open = append(top.open, "let")
 		case t.Kind == TokKeyword && t.Text == "in":
-			if top.lets == 0 {
+			if !let {
 				return l.errf(t.Pos, "`in` without `let`")
 			}
-			top.lets--
+			for top.open[len(top.open)-1] != "let" { // a missing semicolon, see Incomplete
+				top.open = top.open[:len(top.open)-1]
+			}
+			top.open = top.open[:len(top.open)-1]
 		case t.Kind == TokKeyword && (t.Text == "with" || t.Text == "assert"):
-			top.semis++
+			top.open = append(top.open, t.Text)
 		case t.Kind != TokOp:
 		case closer[t.Text] != "":
 			stack = append(stack, frame{close: closer[t.Text]})
@@ -320,15 +330,13 @@ func check(src string, file bool) error {
 			}
 			stack = stack[:len(stack)-1]
 		case t.Text == ";":
-			switch {
-			case top.semis > 0:
-				top.semis--
-			case top.lets > 0, top.close == "}":
-			default:
+			if n := len(top.open); n > 0 && top.open[n-1] != "let" {
+				top.open = top.open[:n-1]
+			} else if n == 0 && top.close != "}" {
 				return l.errf(t.Pos, "unexpected %q", ";")
 			}
 		case t.Text == "=":
-			if top.lets == 0 && top.close != "}" {
+			if !let && top.close != "}" {
 				return l.errf(t.Pos, "unexpected %q; to compare values use ==", "=")
 			}
 		}
@@ -336,7 +344,7 @@ func check(src string, file bool) error {
 	if len(stack) > 1 {
 		return fmt.Errorf("missing closing %q", stack[len(stack)-1].close)
 	}
-	if stack[0].lets > 0 {
+	if slices.Contains(stack[0].open, "let") {
 		return fmt.Errorf("`let` without `in`")
 	}
 	if n == 0 {
