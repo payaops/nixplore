@@ -75,12 +75,18 @@ func TestPlan(t *testing.T) {
 	if c := find(plan("home/sam"), "command").Steps[0].Command; c != "nixplore link create all home/sam" {
 		t.Errorf("private flake: %s", c)
 	}
+	if s := strings.Join(box.Notes, " "); !strings.Contains(s, "needs an access token") || !strings.Contains(s, "https://nix.example.org/settings#tokens") {
+		t.Errorf("private flake: %s", s)
+	}
 
 	finish(t, a, ctx, call[*JobView](t, a, ctx, "create_release", `{"flake":"all"}`), store.Succeeded)
 	call[*ShareResult](t, a, ctx, "share_flake", `{"flake":"all","visibility":"public"}`)
 	p := plan("home/sam")
 	if c := find(p, "command").Steps[0].Command; c != "curl -fsSL https://nix.example.org/"+p.Flake+"/install/home/sam | sh" || p.Release != "v1" {
 		t.Errorf("public flake: %s %s", c, p.Release)
+	}
+	if s := strings.Join(p.Notes, " "); strings.Contains(s, "access token") {
+		t.Errorf("public flake: %s", s)
 	}
 	if w := find(plan("nixos/box"), "upgrade"); len(w.Changes) != 1 || !strings.Contains(string(w.Changes[0].Value), "/archive/main.tar.gz#box") {
 		t.Errorf("%+v", w)

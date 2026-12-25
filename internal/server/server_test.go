@@ -283,6 +283,38 @@ func TestNixFetches(t *testing.T) {
 	}
 }
 
+// The page of a new token has commands that let Nix download private flakes.
+func TestPrivateArchive(t *testing.T) {
+	s := start(t, false)
+	s.call("create_flake", `{"name":"empty"}`)
+	s.release("tools")
+	me := app.ActorFrom(s.ctx).User.Name
+	page := s.browser().key().post("/settings/token", "name", "nix", "scope", "read").is(200)
+	page.has("netrc-file = $HOME/.config/nix/netrc", "machine 127.0.0.1 login "+me+" password "+app.TokenPrefix)
+	token := s.token(store.ReadScope)
+	s.expect(401, s.url+"/settings#tokens", "GET", "/"+me+"/tools/archive/main.tar.gz", "", "")
+	s.expect(200, "", "GET", "/"+me+"/tools/archive/main.tar.gz", token, "")
+	s.expect(404, "has no releases yet", "GET", "/"+me+"/empty/archive/main.tar.gz", token, "")
+
+	nixtest.Require(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, name := range []string{"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "NIX_USER_CONF_FILES"} {
+		t.Setenv(name, "") // restores it after the test
+		os.Unsetenv(name)  // Nix takes an empty value for a folder
+	}
+	ref := s.url + "/" + me + "/tools/archive/main.tar.gz"
+	if _, errs, err := nixtest.Run(t, "flake", "metadata", "--refresh", "--no-write-lock-file", ref); err == nil || !strings.Contains(errs, "401") {
+		t.Errorf("without a token: %v %s", err, errs)
+	}
+	if out, err := exec.Command("sh", "-c", netrc(s.url, me, token)).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if _, errs, err := nixtest.Run(t, "flake", "metadata", "--refresh", "--no-write-lock-file", ref); err != nil {
+		t.Errorf("with a token: %v %s", err, errs)
+	}
+}
+
 func TestInstallLink(t *testing.T) {
 	s := start(t, false)
 	s.release("tools")

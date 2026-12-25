@@ -449,7 +449,7 @@ func (s *Server) changeSettings(w http.ResponseWriter, r *http.Request) error {
 	case "token":
 		var t *app.NewToken
 		if t, err = run[*app.NewToken](s, r, "create_token", data{"name": name, "scope": r.FormValue("scope")}); err == nil {
-			v := s.view(w, r, "New access token", data{"Token": t, "Base": s.base(r)})
+			v := s.view(w, r, "New access token", data{"Token": t, "Base": s.base(r), "Netrc": netrc(s.base(r), app.ActorFrom(r.Context()).User.Name, t.Secret)})
 			s.page(w, http.StatusOK, "token", v)
 			return nil
 		}

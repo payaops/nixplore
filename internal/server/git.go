@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,7 +47,7 @@ func (s *Server) shared(w http.ResponseWriter, r *http.Request) (*store.Flake, b
 	}
 	if app.Describe(err).Code == app.NotFound && app.ActorFrom(r.Context()).User == nil && r.PathValue("owner") != "s" {
 		w.Header().Set("WWW-Authenticate", `Basic realm="nixplore: user name and access token"`)
-		http.Error(w, "there is no public flake "+ref(r)+"; for a private one use your name and an access token", http.StatusUnauthorized)
+		http.Error(w, "there is no public flake "+ref(r)+"; a private one needs your name and an access token, for Nix in its netrc file. Create a token at "+s.base(r)+"/settings#tokens, the next page says how to use it", http.StatusUnauthorized)
 		return nil, false
 	}
 	s.fail(w, r, err)
@@ -59,7 +60,7 @@ func (s *Server) repo(w http.ResponseWriter, r *http.Request) (*repo.Repo, *stor
 		return nil, nil, false
 	}
 	if f.Releases == 0 {
-		http.Error(w, f.Ref()+" has no releases yet", http.StatusNotFound)
+		http.Error(w, f.Ref()+" has no releases yet; the address works after its owner has created the first one", http.StatusNotFound)
 		return nil, nil, false
 	}
 	g, err := s.app.Repo(r.Context(), f)
@@ -175,4 +176,16 @@ func script(w http.ResponseWriter, text string) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	io.WriteString(w, text)
+}
+
+// netrc is what a person runs once, so that Nix can download private flakes.
+func netrc(base, user, token string) string {
+	host := base
+	if u, err := url.Parse(base); err == nil {
+		host = u.Hostname()
+	}
+	return "mkdir -p ~/.config/nix\n" +
+		"touch ~/.config/nix/netrc && chmod 600 ~/.config/nix/netrc\n" +
+		"echo 'machine " + host + " login " + user + " password " + token + "' >> ~/.config/nix/netrc\n" +
+		`echo "netrc-file = $HOME/.config/nix/netrc" >> ~/.config/nix/nix.conf`
 }
