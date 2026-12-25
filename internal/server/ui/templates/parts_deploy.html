@@ -5,8 +5,8 @@
     {{with $w.Blocked}}<div class="flash warn">{{icon "alert"}}<div class="grow"><p>{{.}}</p></div></div>{{end}}
     {{if and $w.Method (not $w.Blocked)}}{{template "deploy-form" .}}{{end}}
     {{if and (eq $w.ID "cloud") .F.Editable (not $w.Blocked)}}{{template "deploy-cloud" .}}{{end}}
-    {{if $w.Steps}}{{if eq $w.ID "cloud"}}<p class="muted">Or on the command line:</p>{{end}}<ol class="plan">{{range $w.Steps}}<li><p>{{.Text}}</p>
-      {{if .Command}}{{if hasPrefix "nixplore link create" .Command}}<a class="btn" href="#link">{{icon "link"}} Make an install link</a>{{else}}{{template "cmd" .Command}}{{end}}{{end}}</li>{{end}}</ol>{{end}}
+    {{if $w.Steps}}{{if and (eq $w.ID "cloud") .F.Editable (not $w.Blocked)}}<p class="muted">Or on the command line:</p>{{end}}<ol class="plan">{{range $w.Steps}}<li><div class="markdown">{{md .Text}}</div>
+      {{if .Command}}{{if hasPrefix "nixplore link create" .Command}}<button type="button" class="btn" hx-post="{{$at}}/link" hx-vals="{{json (dict "release" $.D.Release)}}" hx-target="next [data-new-link]" hx-swap="innerHTML" hx-disabled-elt="this">{{icon "link"}} Make an install link</button><div class="mt-sm" data-new-link></div>{{else}}{{template "cmd" .Command}}{{end}}{{end}}</li>{{end}}</ol>{{end}}
     {{if and (eq $w.ID "image") .F.Editable}}<form class="row wrap" method="post" action="{{.F.Base}}/do/image"><input type="hidden" name="unit" value="{{.D.P.Unit}}"><input type="hidden" name="release" value="{{.D.Release}}">
       <select name="format" aria-label="Format">{{range .D.Images}}<option value="{{.ID}}">{{.Title}}</option>{{end}}</select><button class="btn primary"{{if not .Can}} disabled{{end}}>{{icon "archive"}} Build it here</button></form>{{end}}
     {{if and $w.Changes (not $w.Blocked) .F.Editable}}<form method="post" action="{{.F.Base}}/apply"><input type="hidden" name="changes" value="{{json $w.Changes}}"><input type="hidden" name="back" value="{{$at}}?way={{$w.ID}}"><button class="btn primary">{{icon "check"}} Set it up</button></form>{{end}}
@@ -75,6 +75,6 @@
     <div class="muted small break">{{if eq .State "new"}}Not used yet{{else}}{{.Message}}{{with .Machine}} · from {{.}}{{end}} · {{ago .Updated}}{{end}}</div></div>
   <button type="button" class="btn sm red" hx-post="{{$.At}}/revoke" hx-vals='{"id": {{.ID}}}' hx-target="#links" hx-swap="outerHTML">Revoke</button></div>{{end}}{{end}}
 
-{{define "deploy-new-link"}}<div class="flash success-box">{{icon "check-circle"}}<div class="grow stack-sm"><p class="strong">Run this on the machine. It is shown only once.</p>{{template "cmd" .New.Command}}
+{{define "deploy-new-link"}}<div class="flash success-box" data-once>{{icon "check-circle"}}<div class="grow stack-sm"><p class="strong">Run this on the machine. It is shown only once.</p>{{template "cmd" .New.Command}}
   {{with .New.Note}}<p class="muted">{{.}}</p>{{end}}</div></div>
 <div id="links" hx-swap-oob="true"{{if .Links.Active}} hx-get="{{.Links.At}}/links" hx-trigger="every 5s" hx-swap="outerHTML" hx-indicator="#links"{{end}}>{{template "deploy-link-rows" .Links}}</div>{{end}}

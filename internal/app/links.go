@@ -73,7 +73,13 @@ func (a *App) CreateLink(ctx context.Context, in LinkRequest) (*LinkView, error)
 	if err != nil {
 		return nil, err
 	}
-	number := 0
+	if in.Release == "draft" {
+		if unsaved(f) {
+			return nil, problem(Invalid, "install links use releases, and %s was changed after v%d; create a release first to install the changes", f.Ref(), f.Releases)
+		}
+		in.Release = "" // the same as the latest release
+	}
+	number, tag := 0, "draft"
 	doc := f.Doc
 	if f.Releases > 0 || in.Release != "" {
 		r, err := a.release(ctx, f, in.Release)
@@ -83,13 +89,14 @@ func (a *App) CreateLink(ctx context.Context, in LinkRequest) (*LinkView, error)
 		if in.Release != "" && in.Release != "latest" {
 			number = r.Number
 		}
+		tag = r.Tag()
 		if doc, err = a.released(ctx, f, r); err != nil {
 			return nil, err
 		}
 	}
 	u, err := pick(doc, in.Unit, useful)
 	if err != nil {
-		return nil, err
+		return nil, notReleased(err, f, in.Unit, tag, true)
 	}
 	if u.Kind == model.Module {
 		return nil, problem(Invalid, "modules cannot be installed, they are imported by other configurations")
@@ -280,12 +287,12 @@ func (m *Machine) Disks(ctx context.Context, text, address string) error {
 }
 
 // InstallScript is the install script for a unit of a flake that everybody
-// with the address can see.
-func (a *App) InstallScript(ctx context.Context, f *store.Flake, unit string) (string, error) {
+// with the address can see. Without a release it follows the latest one.
+func (a *App) InstallScript(ctx context.Context, f *store.Flake, unit, release string) (string, error) {
 	if f.Releases == 0 {
 		return "", problem(NotFound, "%s has no releases yet", f.Ref())
 	}
-	r, err := a.Store.Release(ctx, f.ID, 0)
+	r, err := a.release(ctx, f, release)
 	if err != nil {
 		return "", err
 	}
@@ -300,5 +307,9 @@ func (a *App) InstallScript(ctx context.Context, f *store.Flake, unit string) (s
 	if gen.OutputAttr(u) == "" || u.Kind == model.Module {
 		return "", problem(Invalid, "%s cannot be installed", u.Ref())
 	}
-	return deploy.Script(deploy.Settings{Flake: a.access(ctx, f).Flake, Unit: u.Ref()}), nil
+	x := a.access(ctx, f)
+	if release != "" && release != "latest" {
+		x.Flake = strings.TrimSuffix(x.Git, ".git") + "/archive/" + r.Tag() + ".tar.gz"
+	}
+	return deploy.Script(deploy.Settings{Flake: x.Flake, Unit: u.Ref()}), nil
 }

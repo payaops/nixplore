@@ -14,6 +14,7 @@ import (
 
 	"nixplore/internal/app"
 	"nixplore/internal/model"
+	"nixplore/internal/store"
 	"nixplore/internal/wizard"
 )
 
@@ -500,4 +501,32 @@ func TestDeployForms(t *testing.T) {
 	b.part("POST", at+"/link", "hours", "100000").is(400)
 	b.get(at[:strings.Index(at, "/nixos/")]).is(200).has("Use box")
 	b.get(at[:strings.Index(at, "nixos/")] + "module/base").is(200).has("Import it in")
+}
+
+// Units and changes that are newer than the latest release.
+func TestDeployVersions(t *testing.T) {
+	s := start(t, false)
+	s.release("tools")
+	at := "/" + app.ActorFrom(s.ctx).User.Name + "/tools/deploy"
+	b := s.browser().key()
+	button := `hx-target="next [data-new-link]"`
+	b.get(at+"/devshell/default").is(200).has(button, "Make a link")
+	b.part("POST", at+"/devshell/default/link", "release", "draft").is(200).has("data-once", "curl -fsSL ") // nothing has changed
+	s.call("edit_flake", `{"flake":"tools","changes":[{"do":"add_unit","new":{"kind":"nixos","name":"box"}}]}`)
+
+	p := b.get(at).is(200).has("nixos/box is not in v1", "Create a release", `name="release" value="draft"`).hasNot(button, "Make a link")
+	if p.Path != at+"/nixos/box?release=draft" {
+		t.Errorf("the tab leads to %s", p.Path)
+	}
+	b.get(at+"/devshell/default?release=draft").is(200).has("The flake was changed after v1", "commands that download the flake use v1").hasNot(button)
+	b.get(at + "/devshell/default").is(200).has(button)
+	b.part("POST", at+"/devshell/default/link", "release", "draft").is(400).has("create a release first")
+	b.part("POST", at+"/nixos/box/link").is(404).has("nixos/box is not in v1")
+	b.get(at + "/nixos/nope").is(404)
+
+	s.share("tools", store.Public)
+	b.get(at + "/nixos/box?release=v1").is(200).has("nixos/box is not in v1")
+	visitor := s.browser()
+	visitor.get(at + "/nixos/box").is(404)
+	visitor.get(at).is(200).has("Use default")
 }

@@ -220,6 +220,7 @@ a.card:hover { border-color: var(--accent); text-decoration: none; background: v
 #flash:has(+ .wide) { max-width: 1600px; }
 #flash:has(+ .narrow) { max-width: 480px; }
 .flash { display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px; border: 1px solid #388bfd66; border-radius: var(--radius); background: var(--accent-bg); }
+.flash > .grow { overflow-wrap: anywhere; }
 .flash + .flash { margin-top: 8px; }
 #job-queue:empty { display: none; }
 .flash > svg { margin-top: 2px; color: var(--accent); }
@@ -425,7 +426,7 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 .notes li + li { margin-top: 4px; }
 .plan { padding-left: 1.5em; margin: 0; }
 .plan li + li { margin-top: 12px; }
-.plan li > p { margin-bottom: 6px; }
+.plan .markdown > p { margin-bottom: 6px; }
 .deploy-form { padding-bottom: 16px; border-bottom: 1px solid var(--border-muted); }
 .deploy-form:last-child { padding-bottom: 0; border-bottom: 0; }
 .more > summary { color: var(--accent); }
