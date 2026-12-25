@@ -46,7 +46,7 @@
 <div id="flash" aria-live="polite">{{range .Flash}}{{template "flash" .}}{{end}}</div>
 <main id="main" class="{{if .Wide}}wide{{else if .Narrow}}narrow{{end}}">{{with .Live}}{{template "live" .}}{{end}}{{template "main" .}}</main>
 <footer class="footer">
-  <a href="/help">Help</a><a href="/help#agents">Agents and command line</a><a href="/help#api">API</a><a href="/docs/install">Install script</a>{{if .Accounts}}<a href="/docs/privacy">Privacy</a><a href="/docs/terms">Terms of use</a>{{end}}
+  <a href="/help">Help</a><a href="/help#agents">Agents and command line</a><a href="/help#api">API</a><a href="/docs/install">Install script</a><a href="https://github.com/payaops/nixplore" rel="noopener noreferrer" target="_blank">GitHub</a>{{if .Accounts}}<a href="/docs/privacy">Privacy</a><a href="/docs/terms">Terms of use</a>{{end}}
   <p>nixplore is an independent project. It is not affiliated with or endorsed by the NixOS Foundation or the Nix and NixOS projects.</p>
 </footer>
 <template id="chip"><span class="chip"><span></span><input type="hidden"><button type="button" aria-label="Remove">{{icon "x"}}</button></span></template>

@@ -443,7 +443,7 @@ func TestMailLogin(t *testing.T) {
 	box := newPostbox(t, s)
 	s.user("kim", "kim@example.org")
 	b := s.browser()
-	b.get("/login").has("Send me a link").hasNot("GitHub")
+	b.get("/login").has("Send me a link").hasNot("Continue with", "/login/github")
 	b.post("/login/email", "email", "nobody@example.org").is(200).has("If an account uses")
 	b.post("/login/email", "email", "nonsense").is(400).has("not an email address")
 	b.send("POST", "/login/email", url.Values{"email": {"KIM@example.org"}}, "X-Forwarded-Proto", "https").is(200).has("If an account uses")
