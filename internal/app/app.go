@@ -71,6 +71,7 @@ type App struct {
 	releases releaseCache
 	renewing sync.Mutex // held while tokens of connected accounts change
 	admitted sync.Mutex // held while a job is counted and added
+	keys     sync.Mutex // held while the SSH key of an account is made
 	held     held
 }
 

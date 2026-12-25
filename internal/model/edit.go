@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"nixplore/internal/nixexpr"
 	"nixplore/internal/strict"
 )
 
@@ -146,6 +147,9 @@ func (f *Flake) apply(c Change) (string, error) {
 	case "set_option":
 		if len(c.Value) == 0 {
 			return "", fmt.Errorf("value is missing")
+		}
+		if err := nixexpr.IncompleteJSON(c.Value); err != nil {
+			return "", fmt.Errorf("%s: %w", c.Path, err)
 		}
 		o := u.Set(c.Path, c.Value)
 		o.Priority, o.Comment = c.Priority, c.Comment

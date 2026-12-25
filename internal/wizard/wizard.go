@@ -77,6 +77,7 @@ type Field struct {
 	Default     any       `json:"default,omitempty"`
 	Placeholder string    `json:"placeholder,omitempty"`
 	Required    bool      `json:"required,omitempty"`
+	RequiredIf  []Cond    `json:"-"` // also required when these hold; GetWizard turns it into Required
 	Advanced    bool      `json:"advanced,omitempty" jsonschema:"has a sensible default that most people keep"`
 	Check       string    `json:"check,omitempty" jsonschema:"format: host, user, flake, domain, email, port, url, sshkey, device, package, env, image, path, cidr or ip"`
 	List        string    `json:"list,omitempty" jsonschema:"timezones, keyboards, locales, licenses or channels: the value must come from this list"`
@@ -238,6 +239,12 @@ func unless(field string, not ...string) []Cond { return []Cond{{Field: field, N
 
 // Visible reports whether a question applies to the answers so far.
 func (f Field) Visible(a Answers) bool { return holds(f.ShowIf, a) }
+
+// Needed reports whether the question has to be answered, given the answers so
+// far.
+func (f Field) Needed(a Answers) bool {
+	return f.Required || len(f.RequiredIf) > 0 && holds(f.RequiredIf, a)
+}
 
 // Preset is the default for the answers so far.
 func (f Field) Preset(a Answers) any {
@@ -440,7 +447,7 @@ func (f Field) check(a Answers) string {
 	switch f.Type {
 	case Multi, Lines, Packages:
 		values := a.List(f.ID)
-		if f.Required && len(values) == 0 {
+		if f.Needed(a) && len(values) == 0 {
 			return "choose at least one"
 		}
 		for _, v := range values {
@@ -459,7 +466,7 @@ func (f Field) check(a Answers) string {
 	}
 	v := a.Str(f.ID)
 	if v == "" {
-		if f.Required {
+		if f.Needed(a) {
 			return "this is required"
 		}
 		return ""

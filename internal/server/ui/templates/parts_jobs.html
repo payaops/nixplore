@@ -27,10 +27,10 @@
 
 {{define "job-step-head"}}<summary id="head-{{.ID}}" data-status="{{.Status}}">{{template "status-icon" .Status}}<span class="grow">{{.Title}}{{with .Note}} <span class="muted small break">{{.}}</span>{{end}}</span><span class="muted small nowrap">{{seconds .Seconds}}</span>{{icon "chevron-right" "chev"}}</summary>{{end}}
 
-{{/* job-more: Job, Pause, Steps, Logs. Everything but the first element is swapped out of band. */}}
+{{/* job-more: Job, Pause, Steps, Logs. Everything but the first element is swapped out of band. The name of a step has characters such as : and /, which #log-… does not allow. */}}
 {{define "job-more"}}{{template "job-poll" .}}<span id="job-state" hx-swap-oob="true">{{template "status-icon" .Job.Status}}</span><div id="job-queue" hx-swap-oob="true">{{template "job-queue" .Job.Queue}}</div>
 {{range .Steps}}<summary id="head-{{.ID}}" data-status="{{.Status}}" hx-swap-oob="true">{{template "status-icon" .Status}}<span class="grow">{{.Title}}{{with .Note}} <span class="muted small break">{{.}}</span>{{end}}</span><span class="muted small nowrap">{{seconds .Seconds}}</span>{{icon "chevron-right" "chev"}}</summary>
-{{with index $.Logs .ID}}<div hx-swap-oob="beforeend:#log-{{(index . 0).Step}}">{{range .}}<div>{{.Text}}</div>{{end}}</div>{{end}}{{end}}{{end}}
+{{with index $.Logs .ID}}<div hx-swap-oob="beforeend:[id='log-{{(index . 0).Step}}']">{{range .}}<div>{{.Text}}</div>{{end}}</div>{{end}}{{end}}{{end}}
 
 {{define "job-result"}}
   {{with .Release}}<div class="flash success-box">{{icon "check-circle"}}<div class="grow"><p class="strong">Version v{{.Number}} is ready.</p><p>Its code and lock file are saved. <a href="/{{$.Flake}}/releases/{{.Number}}">See the release</a>, <a href="/{{$.Flake}}/deploy?release=v{{.Number}}">deploy it</a> or <a href="/{{$.Flake}}/archive/v{{.Number}}.tar.gz" hx-boost="false">download it</a>.</p></div></div>{{end}}

@@ -102,6 +102,8 @@ func (a *App) keyFile(u *store.User) string {
 // identity returns the key nixplore uses to log in to other machines on
 // behalf of an account.
 func (a *App) identity(u *store.User) (file, public string, err error) {
+	a.keys.Lock() // two pages at once must not make two keys
+	defer a.keys.Unlock()
 	file = a.keyFile(u)
 	if data, err := os.ReadFile(file + ".pub"); err == nil {
 		return file, strings.TrimSpace(string(data)), nil

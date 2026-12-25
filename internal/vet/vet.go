@@ -144,6 +144,13 @@ func (c *checker) flake() {
 			c.add(Finding{Severity: Error, Code: "file-syntax", Where: x.Path, Message: fmt.Sprintf("%s is not valid Nix code: %v.", x.Path, err)})
 		}
 	}
+	for _, u := range f.Units {
+		for _, o := range u.Options {
+			if err := nixexpr.IncompleteJSON(o.Value); err != nil {
+				c.add(Finding{Severity: Error, Code: "option-syntax", Unit: u.Ref(), Where: o.Path, Message: fmt.Sprintf("The value of %s is not valid Nix code: %v.", o.Path, err)})
+			}
+		}
+	}
 	if len(f.Units) == 0 {
 		c.add(Finding{Severity: Info, Code: "empty", Message: "This flake has no contents yet. Add a system, a shell or a package."})
 	}

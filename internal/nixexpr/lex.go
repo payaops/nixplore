@@ -345,9 +345,106 @@ func check(src string, file bool) error {
 	return nil
 }
 
-// CheckFile is CheckExpr for the text of a whole file, which may end with a
+// CheckFile finds mistakes in the text of a whole file, which may end with a
 // comment.
-func CheckFile(src string) error { return check(src, true) }
+func CheckFile(src string) error {
+	if err := check(src, true); err != nil {
+		return err
+	}
+	return Incomplete(src)
+}
+
+// valueAfter has the tokens that a value has to follow, and valueEnd the ones
+// that no value starts with.
+var (
+	valueAfter = words("= == != < > <= >= && || -> // ++ + - * / ! : |> <| if then else assert with in")
+	valueEnd   = words("; ) ] } , = in then else")
+)
+
+func words(s string) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range strings.Fields(s) {
+		out[w] = true
+	}
+	return out
+}
+
+// Incomplete finds values and semicolons that are missing in code that passed
+// CheckExpr. Such code is harmless, but Nix does not accept it. It belongs to
+// what people enter: flakes that have such code already must still open.
+func Incomplete(src string) error {
+	all, err := Lex(src)
+	if err != nil {
+		return err
+	}
+	l := &lexer{src: src}
+	toks := slices.DeleteFunc(all, func(t Token) bool { return t.Kind == TokComment })
+	// open has what is not finished yet between two brackets: "let" waits for
+	// `in`, and "=", "inherit", "with" and "assert" for a semicolon.
+	stack := [][]string{nil}
+	before := "" // the last token, when a value has to follow it
+	for i, t := range toks {
+		word := ""
+		if t.Kind == TokOp || t.Kind == TokKeyword {
+			word = t.Text
+		}
+		if before != "" && valueEnd[word] {
+			return l.errf(toks[i-1].Pos, "a value is missing after %q", before)
+		}
+		if before = ""; valueAfter[word] {
+			before = word
+		}
+		open, last := &stack[len(stack)-1], ""
+		if n := len(*open); n > 0 {
+			last = (*open)[n-1]
+		}
+		missing := func() error { return l.errf(toks[max(0, i-1)].Pos, "a semicolon is missing at the end") }
+		switch word {
+		case "let":
+			if i+1 == len(toks) || toks[i+1].Text != "{" { // let { … } is an old form without `in`
+				*open = append(*open, word)
+			}
+		case "with", "assert", "inherit":
+			*open = append(*open, word)
+		case "=":
+			if last != "" && last != "let" {
+				return missing()
+			}
+			*open = append(*open, word)
+		case "in", ";":
+			if last == "" || word == ";" && last == "let" {
+				return l.errf(t.Pos, "unexpected %q", word)
+			}
+			if word == "in" && last != "let" {
+				return missing()
+			}
+			*open = (*open)[:len(*open)-1]
+		case "(", "[", "{", "${":
+			stack = append(stack, nil)
+		case ")", "]", "}":
+			if last == "let" {
+				return l.errf(t.Pos, "`let` without `in`")
+			}
+			if last != "" {
+				return missing()
+			}
+			if stack = stack[:len(stack)-1]; len(stack) == 0 {
+				return l.errf(t.Pos, "unexpected %q", word)
+			}
+		}
+	}
+	end := 0
+	if len(toks) > 0 {
+		end = toks[len(toks)-1].Pos
+	}
+	if before != "" {
+		return l.errf(end, "a value is missing after %q", before)
+	}
+	if len(stack[0]) > 0 {
+		return l.errf(end, "a semicolon is missing at the end")
+	}
+	return nil
+}
 
 // IsAtom reports whether src can stand as a list element or function argument
 // without parentheses.

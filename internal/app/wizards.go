@@ -118,6 +118,7 @@ func (a *App) GetWizard(ctx context.Context, in WizardRequest) (*WizardView, err
 				continue
 			}
 			f.Choices, f.Default, f.Presets = f.Available(v.Answers), f.Preset(v.Answers), nil
+			f.Required, f.RequiredIf = f.Needed(v.Answers), nil
 			step.Fields = append(step.Fields, f)
 		}
 		if len(step.Fields) > 0 {
