@@ -296,6 +296,60 @@ func (b *browser) wizard(id, flake string, given map[string]string) *page {
 	return nil
 }
 
+// A box of a wizard shows its default, and can be ticked and unticked.
+func TestWizardBoxes(t *testing.T) {
+	s := start(t, false)
+	b := s.browser().key()
+	for _, wiz := range wizard.All() {
+		at := "/wizards/" + wiz.ID
+		f := b.get(at).is(200).form("wizard-form")
+		f.Set("go", "advanced")
+		p := b.part("POST", at, pairs(f)...).is(200)
+		seen := 0
+		for range 20 {
+			if strings.Contains(p.Body, `id="target-new"`) {
+				break
+			}
+			for _, st := range wiz.Steps {
+				for _, x := range st.Fields {
+					if x.Type != wizard.Bool || !slices.Contains(strings.Split(p.form("wizard-form").Get("shown"), ","), x.ID) {
+						continue
+					}
+					seen++
+					name := "a." + x.ID
+					want := x.Default == true
+					for _, now := range []string{"at first", "after a click", "after another click"} {
+						if f = p.form("wizard-form"); f.Has(name) != want {
+							t.Errorf("%s: %s is ticked %s: %v", wiz.ID, x.ID, now, !want)
+						}
+						if want = !want; want {
+							f.Set(name, "true")
+						} else {
+							f.Del(name)
+						}
+						p = b.part("POST", at, pairs(f)...).is(200)
+					}
+					// It ends as it began, for the questions that follow.
+					if f = p.form("wizard-form"); x.Default == true {
+						f.Set(name, "true")
+					} else {
+						f.Del(name)
+					}
+					p = b.part("POST", at, pairs(f)...).is(200)
+				}
+			}
+			f = p.form("wizard-form")
+			fill(f, wiz, map[string]string{"script": "echo hello"})
+			f.Set("go", "next")
+			p = b.part("POST", at, pairs(f)...).is(200)
+		}
+		if !strings.Contains(p.Body, `id="target-new"`) {
+			t.Errorf("%s does not reach the review", wiz.ID)
+		}
+		t.Logf("%s: %d boxes", wiz.ID, seen)
+	}
+}
+
 func TestWizardForms(t *testing.T) {
 	s := start(t, false)
 	me := app.ActorFrom(s.ctx).User.Name

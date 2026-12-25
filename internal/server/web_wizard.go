@@ -311,7 +311,8 @@ func newField(f wizard.Field, a wizard.Answers) field {
 	case wizard.Password:
 		g.Set, g.Value = g.Value != "", ""
 	case wizard.Bool:
-		if a.Bool(f.ID) {
+		// The template ticks the box for any text, so "false" must not get there.
+		if g.Value = ""; a.Bool(f.ID) {
 			g.Value = "true"
 		}
 	}
