@@ -364,6 +364,11 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) error {
 		}
 		out["Users"] = users.Users
 	}
+	out["Themes"], out["One"] = store.Themes, store.Dark
+	if me.Single() {
+		out["One"] = me.Theme
+	}
+	out["Day"], out["Night"] = store.Appearance{Day: me.Day, Night: me.Night}.Pair()
 	who := app.ActorFrom(r.Context())
 	if who.Allowed(store.BuildScope) {
 		clouds, err := run[*app.CloudList](s, r, "list_clouds", data{})
@@ -435,6 +440,20 @@ func (s *Server) changeSettings(w http.ResponseWriter, r *http.Request) error {
 		if _, err = run[*store.User](s, r, "update_account", data{"git_name": strings.TrimSpace(r.FormValue("git_name")), "git_email": strings.TrimSpace(r.FormValue("git_email"))}); err == nil {
 			say(w, "success", "Saved. New releases use this name.")
 		}
+	case "theme":
+		theme := r.FormValue("theme")
+		if theme == "one" {
+			theme = r.FormValue("one")
+		}
+		var u *store.User
+		if u, err = run[*store.User](s, r, "update_account", data{"theme": theme, "day_theme": r.FormValue("day"), "night_theme": r.FormValue("night")}); err != nil {
+			return err
+		}
+		if r.Header.Get("HX-Request") != "" && r.Header.Get("HX-Boosted") == "" {
+			s.piece(w, s.colors(u), "colors")
+			return nil
+		}
+		to += "#appearance"
 	case "password":
 		if r.FormValue("password") != r.FormValue("again") {
 			return &app.Problem{Code: app.Invalid, Message: "the two new passwords are different"}

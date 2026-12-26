@@ -26,6 +26,18 @@
     setTimeout(() => button.classList.remove("copied"), 1500);
   });
 
+  // Themes. htmx leaves the head of the page alone, so its stylesheets follow
+  // #colors, which is new after a login and when somebody picks a theme.
+  document.addEventListener("htmx:afterSettle", () => {
+    const colors = document.getElementById("colors")?.dataset;
+    if (!colors) return;
+    for (const when of ["day", "night"]) {
+      const sheet = document.getElementById(`theme-${when}`);
+      if (sheet.getAttribute("href") !== colors[when]) sheet.setAttribute("href", colors[when]);
+    }
+    document.querySelector("meta[name=color-scheme]").content = colors.scheme;
+  });
+
   // Dialogs. One that gets its content from the server opens together with it.
   on("click", "[data-open]:not([hx-get])", (button) => document.getElementById(button.dataset.open)?.showModal());
   on("htmx:afterSettle", "dialog:not([open])", (dialog, event) => {

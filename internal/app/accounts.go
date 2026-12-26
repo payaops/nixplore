@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"regexp"
@@ -20,7 +21,7 @@ func init() {
 	register(Op{Name: "whoami", Title: "Show your account", Group: "Accounts", Use: "account show", Idempotent: true,
 		Description: "Shows who you are and what you may do on this server."}, (*App).WhoAmI)
 	register(Op{Name: "update_account", Title: "Change your account", Group: "Accounts", Use: "account update", Scope: store.WriteScope, Account: true, Idempotent: true,
-		Description: "Changes your password, or the name and address in the commits of your releases."}, (*App).UpdateAccount)
+		Description: "Changes your password, the name and address in the commits of your releases, or the theme of the website."}, (*App).UpdateAccount)
 	register(Op{Name: "list_tokens", Title: "List access tokens", Group: "Accounts", Use: "token list", Account: true, Idempotent: true,
 		Description: "Lists your access tokens."}, (*App).ListTokens)
 	register(Op{Name: "create_token", Title: "Create an access token", Group: "Accounts", Use: "token create NAME", Scope: store.WriteScope, Account: true,
@@ -97,10 +98,21 @@ func (a *App) WhoAmI(ctx context.Context, _ none) (*Me, error) {
 
 // AccountRequest changes the current account.
 type AccountRequest struct {
-	OldPassword string `json:"old_password,omitempty" jsonschema:"needed to change the password"`
-	Password    string `json:"password,omitempty" jsonschema:"new password"`
-	GitName     string `json:"git_name,omitempty" jsonschema:"name in the commits of releases"`
-	GitEmail    string `json:"git_email,omitempty" jsonschema:"email address in the commits of releases, visible to everybody who sees them"`
+	OldPassword string      `json:"old_password,omitempty" jsonschema:"needed to change the password"`
+	Password    string      `json:"password,omitempty" jsonschema:"new password"`
+	GitName     string      `json:"git_name,omitempty" jsonschema:"name in the commits of releases"`
+	GitEmail    string      `json:"git_email,omitempty" jsonschema:"email address in the commits of releases, visible to everybody who sees them"`
+	Theme       string      `json:"theme,omitempty" jsonschema:"theme of the website: system for one by day and one by night, whichever mode your computer is in, or one of the themes that day_theme lists for all the time"`
+	DayTheme    store.Theme `json:"day_theme,omitempty" jsonschema:"theme by day, when theme is system"`
+	NightTheme  store.Theme `json:"night_theme,omitempty" jsonschema:"theme by night, when theme is system"`
+}
+
+func themeNames() []any {
+	var out []any
+	for _, t := range store.Themes {
+		out = append(out, string(t))
+	}
+	return out
 }
 
 // UpdateAccount changes the current account.
@@ -131,6 +143,25 @@ func (a *App) UpdateAccount(ctx context.Context, in AccountRequest) (*store.User
 			return nil, &Problem{Code: Invalid, Message: "that is not an email address", Fields: map[string]string{"git_email": "not an email address"}}
 		}
 		u.GitEmail = in.GitEmail
+	}
+	for _, x := range []struct {
+		field string
+		value store.Theme
+		to    *store.Theme
+	}{{"theme", store.Theme(in.Theme), &u.Theme}, {"day_theme", in.DayTheme, &u.Day}, {"night_theme", in.NightTheme, &u.Night}} {
+		switch {
+		case x.value == "":
+		case x.field == "theme" && x.value == "system":
+			*x.to = ""
+		case !x.value.Valid():
+			known := strings.Trim(strings.Join(strings.Fields(fmt.Sprint(store.Themes)), ", "), "[]")
+			if x.field == "theme" {
+				known = "system, " + known
+			}
+			return nil, &Problem{Code: Invalid, Message: fmt.Sprintf("there is no theme %q, expected one of: %s", x.value, known), Fields: map[string]string{x.field: "unknown"}}
+		default:
+			*x.to = x.value
+		}
 	}
 	if err := a.Store.UpdateUser(ctx, &u); err != nil || in.Password == "" {
 		return &u, err

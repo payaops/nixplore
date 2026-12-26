@@ -4,7 +4,7 @@
 {{template "docs" .}}
 <div class="markdown help">
 <h1>Privacy policy</h1>
-<p class="muted">Last changed on December 25, 2026</p>
+<p class="muted">Last changed on December 26, 2026</p>
 <p>This page says what the website at {{.Data.Base}} stores about you, why, and who else gets it. In short: it stores what it needs to work. There are no advertisements, no analytics and no tracking, and your data is not sold.</p>
 <h2>Who is responsible</h2>
 <p>This website is run by {{template "contact" .Data.Contact}}. Others run nixplore on their own servers. This page is not about those.</p>
@@ -17,6 +17,7 @@
 <tr><td>Your password, if you set one</td><td>To log you in. Only a hash is stored, from which the password cannot be read.</td><td>Until the account is deleted</td></tr>
 <tr><td>Accounts at other services that you log in with or connect: the name and number there, and the access token if nixplore may push to it</td><td>To log you in, and to create mirrors. Tokens are encrypted.</td><td>Until you disconnect them</td></tr>
 <tr><td>The name and email address for commits, if you enter them</td><td>They are the author of your releases. <b>Everybody who sees a release sees them.</b></td><td>In your account until you change them, in a release for as long as it exists</td></tr>
+<tr><td>The theme you choose for this website</td><td>So that it looks the same wherever you log in.</td><td>Until the account is deleted</td></tr>
 <tr><td>Flakes, uploads and releases</td><td>They are what you make here.</td><td>Until you delete them. Of earlier versions, the latest 200 of each flake are kept.</td></tr>
 <tr><td>Images that you build</td><td>So that you can download them.</td><td>{{with .Data.Limits.KeepDays}}{{plural . "day" "days"}}{{else}}Until you delete them{{end}}</td></tr>
 <tr><td>Jobs with their output, such as checks, builds and deployments. That includes the addresses of machines you deploy to.</td><td>To show you what happened.</td><td>The latest 1000 jobs of all accounts together, and never longer than their flake</td></tr>

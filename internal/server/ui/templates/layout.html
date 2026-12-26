@@ -3,17 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="{{.Colors.Scheme}}">
 <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"selfRequestsOnly":true,"historyCacheSize":0,"defaultSettleDelay":0,"refreshOnHistoryMiss":true,"responseHandling":[{"code":"204","swap":false},{"code":"...","swap":true}]}'>
 <title>{{.Title}} · nixplore</title>
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/app.css?v={{.Stamp}}">
-<link rel="stylesheet" href="/static/code.css?v={{.Stamp}}">
+<link rel="stylesheet" href="{{.Colors.Day}}" id="theme-day">
+<link rel="stylesheet" href="{{.Colors.Night}}" id="theme-night" media="(prefers-color-scheme: dark)">
 <script src="/static/htmx.min.js?v={{.Stamp}}" defer></script>
 <script src="/static/app.js?v={{.Stamp}}" defer></script>
 <script src="/static/editor.js?v={{.Stamp}}" defer></script>
 </head>
 <body hx-boost="true" hx-indicator="#loading">
+{{template "colors" .Colors}}
 <div id="loading" class="htmx-indicator" aria-hidden="true"></div>
 <a class="skip" href="#main">Skip to the content</a>
 <header class="header">
@@ -38,6 +40,7 @@
       <a href="/">{{icon "repo"}} Your flakes</a>
       <a href="/jobs">{{icon "pulse"}} Jobs</a>
       <a href="/settings">{{icon "gear"}} Settings</a>
+      <a href="/settings#appearance">{{icon "paintbrush"}} Appearance</a>
       {{if .Accounts}}<hr><form method="post" action="/logout"><button>{{icon "sign-out"}} Log out</button></form>{{end}}
     </div>
   </details>

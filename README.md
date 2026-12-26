@@ -59,6 +59,11 @@ flake, its pages show it by themselves, and the output of a job appears while it
 is written. A page never replaces something you are typing; it shows a message
 with a button instead.
 
+The website follows the light or dark mode of your computer. Under *Appearance* in
+the settings you can choose other themes, among them some with high contrast and
+some for color blindness, or do it with
+`nixplore account update --theme dark-dimmed`.
+
 ## Put a configuration on a machine
 
 | | |

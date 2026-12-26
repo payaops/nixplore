@@ -311,6 +311,27 @@ func TestAccess(t *testing.T) {
 	fails(t, a, as, "update_account", `{"password":"another one 1","old_password":"no"}`, Invalid, "old password")
 	call[*store.User](t, a, as, "update_account", `{"password":"another one 1","old_password":"correct horse"}`)
 	login("alice", "another one 1")
+
+	// The theme of the website.
+	theme := func(in, day, night string) {
+		t.Helper()
+		call[*store.User](t, a, as, "update_account", in)
+		u, err := a.Store.User(ctx, "alice")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d, n := u.Pair(); string(d) != day || string(n) != night {
+			t.Errorf("%s: %s and %s", in, d, n)
+		}
+		as = WithActor(context.Background(), Actor{User: u, Scope: store.AdminScope})
+	}
+	theme(`{}`, "light", "dark")
+	theme(`{"night_theme":"dark-dimmed"}`, "light", "dark-dimmed")
+	theme(`{"theme":"light-tritanopia"}`, "light-tritanopia", "light-tritanopia")
+	theme(`{"git_name":"Alice"}`, "light-tritanopia", "light-tritanopia")
+	theme(`{"theme":"system"}`, "light", "dark-dimmed")
+	fails(t, a, as, "update_account", `{"theme":"pink"}`, Invalid, "expected one of: system, light, ")
+	fails(t, a, as, "update_account", `{"day_theme":"system"}`, Invalid, "expected one of: light, ")
 	call[*store.User](t, a, ctx, "update_user", `{"name":"alice","password":"set by admin"}`)
 	u, err := a.Store.User(ctx, "alice")
 	if err != nil {
