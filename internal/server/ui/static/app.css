@@ -473,15 +473,34 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 textarea.short { min-height: 52px; }
 details > summary { cursor: pointer; }
 
+/* A choice of a few words, and a switch */
+.segments { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-neutral); }
+.segments label { display: flex; align-items: center; gap: 8px; margin: -1px; padding: 5px 12px; border: 1px solid transparent; border-radius: var(--radius); cursor: pointer; }
+.segments svg { color: var(--fg-muted); }
+.segments input { position: absolute; opacity: 0; pointer-events: none; }
+.segments label:has(:checked) { border-color: var(--fg-muted); background: var(--bg); font-weight: 600; }
+.segments label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
+input.switch { appearance: none; position: relative; width: 44px; height: 24px; margin: 0; border: 1px solid var(--fg-muted); border-radius: 12px; background: var(--bg-neutral); cursor: pointer; }
+input.switch::before { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--fg-muted); transition: transform .1s; }
+input.switch:checked { border-color: var(--focus); background: var(--accent-strong); }
+input.switch:checked::before { transform: translateX(20px); background: #fff; }
+input.switch:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 12px; }
+@media (forced-colors: active) { input.switch { appearance: auto; } input.switch::before { content: none; } }
+
 /* Choice of a theme. The pictures get their colors from previews.css. */
-.themes:has(option[value=system]:checked) .theme-one, .themes:has(option[value=one]:checked) .theme-two { display: none; }
-.theme-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.picture-dark { clip-path: polygon(62% 0, 100% 0, 100% 100%, 38% 100%); }
+.themes:has([value=light]:checked) .picture-dark { display: none; }
+.themes:has([value=dark]:checked) .picture-dark { clip-path: none; }
+/* Dimmed is the same as the default theme in light mode. */
+.themes:has([value=light]:checked) .theme-card:has([value=dimmed]:not(:checked)) { display: none; }
+.theme-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
 .theme-card { display: block; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; cursor: pointer; }
 .theme-card:hover { border-color: var(--fg-muted); }
 .theme-card:has(input:checked) { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
 .theme-card:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .theme-card svg { display: block; width: 100%; height: auto; }
-.theme-card > span { display: flex; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--border); font-size: 12px; font-weight: 600; }
+.theme-card > span { display: flex; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--border); }
+.theme-card small { display: block; font-size: 12px; line-height: 1.4; }
 .theme-page { fill: var(--bg); } .theme-head { fill: var(--header); } .theme-line { stroke: var(--border); fill: none; } .theme-box { fill: var(--bg-subtle); stroke: var(--border); }
 .theme-text { fill: var(--fg); } .theme-muted { fill: var(--fg-muted); } .theme-link { fill: var(--accent); } .theme-tab { fill: var(--tab); }
 .theme-button { fill: var(--success-strong); } .theme-good { fill: var(--success); } .theme-bad { fill: var(--danger); } .theme-done { fill: var(--done); }
@@ -498,6 +517,7 @@ section[id], form[id], div[id] { scroll-margin-top: 16px; }
   main { padding: 16px; }
   #flash { padding: 0 16px; }
   .hide-small { display: none; }
+  .theme-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   table.data { display: block; overflow-x: auto; }
 }
 

@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"regexp"
@@ -98,21 +97,13 @@ func (a *App) WhoAmI(ctx context.Context, _ none) (*Me, error) {
 
 // AccountRequest changes the current account.
 type AccountRequest struct {
-	OldPassword string      `json:"old_password,omitempty" jsonschema:"needed to change the password"`
-	Password    string      `json:"password,omitempty" jsonschema:"new password"`
-	GitName     string      `json:"git_name,omitempty" jsonschema:"name in the commits of releases"`
-	GitEmail    string      `json:"git_email,omitempty" jsonschema:"email address in the commits of releases, visible to everybody who sees them"`
-	Theme       string      `json:"theme,omitempty" jsonschema:"theme of the website: system for one by day and one by night, whichever mode your computer is in, or one of the themes that day_theme lists for all the time"`
-	DayTheme    store.Theme `json:"day_theme,omitempty" jsonschema:"theme by day, when theme is system"`
-	NightTheme  store.Theme `json:"night_theme,omitempty" jsonschema:"theme by night, when theme is system"`
-}
-
-func themeNames() []any {
-	var out []any
-	for _, t := range store.Themes {
-		out = append(out, string(t))
-	}
-	return out
+	OldPassword  string      `json:"old_password,omitempty" jsonschema:"needed to change the password"`
+	Password     string      `json:"password,omitempty" jsonschema:"new password"`
+	GitName      string      `json:"git_name,omitempty" jsonschema:"name in the commits of releases"`
+	GitEmail     string      `json:"git_email,omitempty" jsonschema:"email address in the commits of releases, visible to everybody who sees them"`
+	Theme        store.Theme `json:"theme,omitempty" jsonschema:"colors of the website"`
+	Mode         store.Mode  `json:"color_mode,omitempty" jsonschema:"system for the mode of your computer, light or dark"`
+	HighContrast *bool       `json:"high_contrast,omitempty" jsonschema:"more contrast on the website"`
 }
 
 // UpdateAccount changes the current account.
@@ -144,24 +135,20 @@ func (a *App) UpdateAccount(ctx context.Context, in AccountRequest) (*store.User
 		}
 		u.GitEmail = in.GitEmail
 	}
-	for _, x := range []struct {
-		field string
-		value store.Theme
-		to    *store.Theme
-	}{{"theme", store.Theme(in.Theme), &u.Theme}, {"day_theme", in.DayTheme, &u.Day}, {"night_theme", in.NightTheme, &u.Night}} {
-		switch {
-		case x.value == "":
-		case x.field == "theme" && x.value == "system":
-			*x.to = ""
-		case !x.value.Valid():
-			known := strings.Trim(strings.Join(strings.Fields(fmt.Sprint(store.Themes)), ", "), "[]")
-			if x.field == "theme" {
-				known = "system, " + known
-			}
-			return nil, &Problem{Code: Invalid, Message: fmt.Sprintf("there is no theme %q, expected one of: %s", x.value, known), Fields: map[string]string{x.field: "unknown"}}
-		default:
-			*x.to = x.value
+	if in.Theme != "" {
+		if !in.Theme.Valid() {
+			return nil, &Problem{Code: Invalid, Message: "theme must be default, colorblind, tritanopia or dimmed", Fields: map[string]string{"theme": "unknown"}}
 		}
+		u.Theme = in.Theme
+	}
+	if in.Mode != "" {
+		if !in.Mode.Valid() {
+			return nil, &Problem{Code: Invalid, Message: "color_mode must be system, light or dark", Fields: map[string]string{"color_mode": "unknown"}}
+		}
+		u.Mode = in.Mode
+	}
+	if in.HighContrast != nil {
+		u.HighContrast = *in.HighContrast
 	}
 	if err := a.Store.UpdateUser(ctx, &u); err != nil || in.Password == "" {
 		return &u, err

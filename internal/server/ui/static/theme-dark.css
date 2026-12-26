@@ -1,4 +1,4 @@
-/* Dark default, with the values of Primer. */
+/* The dark mode of the default theme, with the colors of Primer. */
 :root {
   color-scheme: dark;
   --bg: #0d1117;

@@ -97,4 +97,3 @@
 {{/* contact: who runs the website, or nil */}}
 {{define "contact"}}{{with .}}{{with .Name}}{{.}}, {{end}}<a href="{{.Link}}">{{.Text}}</a>{{else}}the administrator of this website{{end}}{{end}}
 {{define "colors"}}<div id="colors" hidden data-day="{{.Day}}" data-night="{{.Night}}" data-scheme="{{.Scheme}}"></div>{{end}}
-{{define "theme-grid"}}<div class="theme-grid mt-sm">{{range .Themes}}<label class="theme-card"><svg class="theme-{{.}}" viewBox="0 0 160 84" aria-hidden="true"><use href="#theme-picture"/></svg><span><input type="radio" name="{{$.Name}}" value="{{.}}"{{if eq . $.Picked}} checked{{end}}>{{.Title}}</span></label>{{end}}</div>{{end}}

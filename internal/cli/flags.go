@@ -138,7 +138,7 @@ func (c *cli) flags(set *pflag.FlagSet, o *app.Op, params []string) func(args []
 		case k == reflect.String:
 			v := set.String(flag, "", help)
 			add(f.name, func() (any, error) { return c.text(*v) })
-		case k == reflect.Bool:
+		case k == reflect.Bool || k == reflect.Pointer && f.typ.Elem().Kind() == reflect.Bool:
 			v := set.Bool(flag, false, help)
 			add(f.name, func() (any, error) { return *v, nil })
 		case k == reflect.Int || k == reflect.Int64 || k == reflect.Pointer && f.typ.Elem().Kind() == reflect.Int:

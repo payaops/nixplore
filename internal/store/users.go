@@ -39,12 +39,12 @@ func (u *User) CanBuild() bool { return u != nil && (u.Role == Builder || u.Role
 // IsAdmin reports whether the account manages this server.
 func (u *User) IsAdmin() bool { return u != nil && u.Role == Admin }
 
-const userColumns = "u.id, u.name, u.role, u.git_name, u.git_email, u.created, u.password, u.email, u.minutes, u.theme, u.day_theme, u.night_theme"
+const userColumns = "u.id, u.name, u.role, u.git_name, u.git_email, u.created, u.password, u.email, u.minutes, u.theme, u.color_mode, u.high_contrast"
 
 func scanUser(r scanner) (*User, error) {
 	var u User
 	var created int64
-	if err := r.Scan(&u.ID, &u.Name, &u.Role, &u.GitName, &u.GitEmail, &created, &u.Password, &u.Email, &u.Minutes, &u.Theme, &u.Day, &u.Night); err != nil {
+	if err := r.Scan(&u.ID, &u.Name, &u.Role, &u.GitName, &u.GitEmail, &created, &u.Password, &u.Email, &u.Minutes, &u.Theme, &u.Mode, &u.HighContrast); err != nil {
 		return nil, translate(err)
 	}
 	u.Created = at(created)
@@ -84,8 +84,8 @@ func (s *Store) Users(ctx context.Context) ([]*User, error) {
 
 // UpdateUser saves everything but the name of an account.
 func (s *Store) UpdateUser(ctx context.Context, u *User) error {
-	return s.exec(ctx, "UPDATE users SET password = ?, role = ?, git_name = ?, git_email = ?, email = ?, minutes = ?, theme = ?, day_theme = ?, night_theme = ? WHERE id = ?",
-		u.Password, u.Role, u.GitName, u.GitEmail, u.Email, u.Minutes, u.Theme, u.Day, u.Night, u.ID)
+	return s.exec(ctx, "UPDATE users SET password = ?, role = ?, git_name = ?, git_email = ?, email = ?, minutes = ?, theme = ?, color_mode = ?, high_contrast = ? WHERE id = ?",
+		u.Password, u.Role, u.GitName, u.GitEmail, u.Email, u.Minutes, u.Theme, u.Mode, u.HighContrast, u.ID)
 }
 
 // DeleteUser removes an account with everything it owns.

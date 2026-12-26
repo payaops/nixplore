@@ -518,11 +518,11 @@ func (c *cli) print(v any) error {
 
 // themes says how the website looks for somebody.
 func themes(u *store.User) string {
-	day, night := u.Pair()
-	if u.Single() {
-		return string(day)
+	text := fmt.Sprintf("%s, %s mode", u.Theme, u.Mode)
+	if u.HighContrast {
+		text += ", high contrast"
 	}
-	return fmt.Sprintf("system (%s and %s)", day, night)
+	return text
 }
 
 // generic prints results without a layout of their own.

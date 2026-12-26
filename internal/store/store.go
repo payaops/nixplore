@@ -111,9 +111,9 @@ CREATE TABLE blobs(
   PRIMARY KEY(user_id, hash)) WITHOUT ROWID;
 CREATE INDEX blobs_hash ON blobs(hash);
 `, `
-ALTER TABLE users ADD COLUMN theme TEXT NOT NULL DEFAULT '';
-ALTER TABLE users ADD COLUMN day_theme TEXT NOT NULL DEFAULT '';
-ALTER TABLE users ADD COLUMN night_theme TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN theme TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE users ADD COLUMN color_mode TEXT NOT NULL DEFAULT 'system';
+ALTER TABLE users ADD COLUMN high_contrast INTEGER NOT NULL DEFAULT 0;
 `}
 
 // Open opens or creates the database. Tokens and keys in it are encrypted with

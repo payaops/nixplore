@@ -313,25 +313,27 @@ func TestAccess(t *testing.T) {
 	login("alice", "another one 1")
 
 	// The theme of the website.
-	theme := func(in, day, night string) {
+	look := func(in, light, dark string) {
 		t.Helper()
 		call[*store.User](t, a, as, "update_account", in)
 		u, err := a.Store.User(ctx, "alice")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if d, n := u.Pair(); string(d) != day || string(n) != night {
-			t.Errorf("%s: %s and %s", in, d, n)
+		if l, d := u.Sheets(); l != light || d != dark {
+			t.Errorf("%s: %s and %s", in, l, d)
 		}
 		as = WithActor(context.Background(), Actor{User: u, Scope: store.AdminScope})
 	}
-	theme(`{}`, "light", "dark")
-	theme(`{"night_theme":"dark-dimmed"}`, "light", "dark-dimmed")
-	theme(`{"theme":"light-tritanopia"}`, "light-tritanopia", "light-tritanopia")
-	theme(`{"git_name":"Alice"}`, "light-tritanopia", "light-tritanopia")
-	theme(`{"theme":"system"}`, "light", "dark-dimmed")
-	fails(t, a, as, "update_account", `{"theme":"pink"}`, Invalid, "expected one of: system, light, ")
-	fails(t, a, as, "update_account", `{"day_theme":"system"}`, Invalid, "expected one of: light, ")
+	look(`{}`, "light", "dark")
+	look(`{"theme":"dimmed"}`, "light", "dark-dimmed")
+	look(`{"high_contrast":true}`, "light-high-contrast", "dark-dimmed-high-contrast")
+	look(`{"theme":"tritanopia","color_mode":"dark"}`, "dark-tritanopia-high-contrast", "dark-tritanopia-high-contrast")
+	look(`{"git_name":"Alice"}`, "dark-tritanopia-high-contrast", "dark-tritanopia-high-contrast")
+	look(`{"high_contrast":false,"color_mode":"light"}`, "light-tritanopia", "light-tritanopia")
+	look(`{"color_mode":"system"}`, "light-tritanopia", "dark-tritanopia")
+	fails(t, a, as, "update_account", `{"theme":"pink"}`, Invalid, "theme must be")
+	fails(t, a, as, "update_account", `{"color_mode":"dim"}`, Invalid, "color_mode must be")
 	call[*store.User](t, a, ctx, "update_user", `{"name":"alice","password":"set by admin"}`)
 	u, err := a.Store.User(ctx, "alice")
 	if err != nil {

@@ -472,51 +472,69 @@ func TestThemeColors(t *testing.T) {
 		return out
 	}
 	used, own := names(`var\(--([\w-]+)\)`, css), names(`(?m)^  --([\w-]+):`, css)
+	files, _ := fs.Glob(ui, "ui/static/theme-*.css")
+	unused, colors := map[string]bool{}, map[string]string{}
+	for _, f := range files {
+		unused[f] = true
+	}
 	for _, x := range store.Themes {
-		file, err := ui.ReadFile("ui/static/theme-" + string(x) + ".css")
-		if err != nil {
-			t.Fatal(err)
+		if x.Title() == "" || x.Note() == "" {
+			t.Errorf("%s has no title or no note", x)
 		}
-		if x.Title() == "" {
-			t.Errorf("%s has no title", x)
-		}
-		scheme, _, _ := strings.Cut(string(x), "-")
-		if !strings.Contains(string(file), "color-scheme: "+scheme+";") {
-			t.Errorf("the name of %s does not say whether it is light or dark", x)
-		}
-		has := names(`(?m)^  --([\w-]+):`, file)
-		for n := range used {
-			if !has[n] && !own[n] {
-				t.Errorf("%s has no color %s", x, n)
+		for _, mode := range []store.Mode{store.Light, store.Dark} {
+			for _, contrast := range []bool{false, true} {
+				f := "ui/static/theme-" + x.Sheet(mode, contrast) + ".css"
+				file, err := ui.ReadFile(f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				delete(unused, f)
+				if !strings.Contains(string(file), "color-scheme: "+string(mode)+";") {
+					t.Errorf("%s is not for the %s mode", f, mode)
+				}
+				has := names(`(?m)^  --([\w-]+):`, file)
+				for n := range used {
+					if !has[n] && !own[n] {
+						t.Errorf("%s has no color %s", f, n)
+					}
+				}
+				for n := range has {
+					if !used[n] {
+						t.Errorf("nothing uses the color %s of %s", n, f)
+					}
+				}
+				_, text, _ := strings.Cut(string(file), "{")
+				if other := colors[text]; other != "" && other != f {
+					t.Errorf("%s is the same as %s", f, other)
+				}
+				colors[text] = f
 			}
 		}
-		for n := range has {
-			if !used[n] {
-				t.Errorf("nothing uses the color %s of %s", n, x)
-			}
-		}
+	}
+	if len(unused) > 0 {
+		t.Errorf("no theme uses %v", unused)
 	}
 }
 
 func TestThemes(t *testing.T) {
 	s := start(t, false)
 	visitor, b := s.browser(), s.browser().key()
-	sheets := func(b *browser, day, night string) {
+	sheets := func(b *browser, light, dark string) {
 		t.Helper()
-		b.get("/").is(200).has(`<link rel="stylesheet" href="/static/theme-`+day+`.css?v=`, `<link rel="stylesheet" href="/static/theme-`+night+`.css?v=`, `data-day="/static/theme-`+day+`.css?v=`)
+		b.get("/").is(200).has(`<link rel="stylesheet" href="/static/theme-`+light+`.css?v=`, `<link rel="stylesheet" href="/static/theme-`+dark+`.css?v=`, `data-day="/static/theme-`+light+`.css?v=`)
 	}
 	sheets(b, "light", "dark")
-	b.get("/settings").is(200).has("Dark dimmed", `value="system" selected`)
-	b.part("POST", "/settings/theme", "theme", "one", "one", "dark-dimmed", "day", "light", "night", "dark").is(200).has(`id="colors"`, "theme-dark-dimmed.css", `data-scheme="dark"`).hasNot("<main")
-	sheets(b, "dark-dimmed", "dark-dimmed")
-	b.get("/settings").is(200).has(`value="one" selected`, `name="one" value="dark-dimmed" checked`)
+	b.get("/settings").is(200).has("Dimmed", `value="system" checked`, `value="default" checked`, `name="contrast" value="1">`)
+	b.part("POST", "/settings/theme", "mode", "dark", "theme", "dimmed", "contrast", "1").is(200).has(`id="colors"`, "theme-dark-dimmed-high-contrast.css", `data-scheme="dark"`).hasNot("<main")
+	sheets(b, "dark-dimmed-high-contrast", "dark-dimmed-high-contrast")
+	b.get("/settings").is(200).has(`value="dark" checked`, `value="dimmed" checked`, `name="contrast" value="1" checked>`)
 	sheets(visitor, "light", "dark") // nobody else sees it
-	if p := b.post("/settings/theme", "theme", "system", "one", "dark", "day", "light-high-contrast", "night", "dark-tritanopia").is(200); p.Path != "/settings" {
+	if p := b.post("/settings/theme", "mode", "system", "theme", "tritanopia").is(200); p.Path != "/settings" {
 		t.Errorf("after the form: %s", p.Path)
 	}
-	sheets(b, "light-high-contrast", "dark-tritanopia")
-	b.part("POST", "/settings/theme", "theme", "pink").is(400).has("no theme")
-	b.get("/static/previews.css").is(200).has(".theme-dark-dimmed {", ".theme-light {").hasNot(":root")
+	sheets(b, "light-tritanopia", "dark-tritanopia")
+	b.part("POST", "/settings/theme", "theme", "pink").is(400).has("must be default")
+	b.get("/static/previews.css").is(200).has("\n.picture-dark-dimmed {", ":checked) .picture-light-default {").hasNot(":root")
 }
 
 func TestEntries(t *testing.T) {

@@ -70,12 +70,20 @@ func loadPages() (*pages, error) {
 	if p.parts, err = base.Clone(); err != nil {
 		return nil, err
 	}
-	for _, t := range store.Themes {
-		css, err := ui.ReadFile("ui/static/theme-" + string(t) + ".css")
-		if err != nil {
-			return nil, err
+	for _, mode := range []store.Mode{store.Light, store.Dark} {
+		for _, t := range store.Themes {
+			for _, contrast := range []bool{false, true} {
+				css, err := ui.ReadFile("ui/static/theme-" + t.Sheet(mode, contrast) + ".css")
+				if err != nil {
+					return nil, err
+				}
+				at := ".picture-" + string(mode) + "-" + string(t)
+				if contrast {
+					at = ".themes:has([name=contrast]:checked) " + at
+				}
+				p.previews = append(p.previews, bytes.Replace(css, []byte(":root"), []byte(at), 1)...)
+			}
 		}
-		p.previews = append(p.previews, bytes.Replace(css, []byte(":root"), []byte(".theme-"+string(t)), 1)...)
 	}
 	var all strings.Builder
 	fs.WalkDir(ui, "ui/static", func(n string, d fs.DirEntry, err error) error {
@@ -139,12 +147,11 @@ func (s *Server) colors(u *store.User) colors {
 	if u != nil {
 		a = u.Appearance
 	}
-	day, night := a.Pair()
-	address := func(t store.Theme) string { return "/static/theme-" + string(t) + ".css?v=" + s.pages.stamp }
-	mode := func(t store.Theme) string { mode, _, _ := strings.Cut(string(t), "-"); return mode }
-	c := colors{Day: address(day), Night: address(night), Scheme: mode(day)}
-	if mode(night) != c.Scheme {
-		c.Scheme = "light dark"
+	day, night := a.Sheets()
+	address := func(sheet string) string { return "/static/theme-" + sheet + ".css?v=" + s.pages.stamp }
+	c := colors{Day: address(day), Night: address(night), Scheme: "light dark"}
+	if a.Mode == store.Light || a.Mode == store.Dark {
+		c.Scheme = string(a.Mode)
 	}
 	return c
 }

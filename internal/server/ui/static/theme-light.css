@@ -1,4 +1,4 @@
-/* Light default, with the values of Primer. */
+/* The light mode of the default theme, with the colors of Primer. */
 :root {
   color-scheme: light;
   --bg: #ffffff;

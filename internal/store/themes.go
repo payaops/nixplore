@@ -2,51 +2,72 @@ package store
 
 import "slices"
 
-// Theme is a set of colors of the website.
+// Theme is a set of colors of the website, for the light and the dark mode.
 type Theme string
 
-// Themes are those of GitHub, each with a file theme-ID.css of the website. The
-// name starts with light or dark.
-var Themes = []Theme{Light, "light-high-contrast", "light-colorblind", "light-tritanopia", Dark, "dark-high-contrast", "dark-colorblind", "dark-tritanopia", "dark-dimmed"}
+// Mode says when the dark colors of a theme are used.
+type Mode string
 
-// The themes for the light and the dark mode of people who did not choose any.
+// Themes are those of GitHub.
+var Themes = []Theme{"default", "colorblind", "tritanopia", "dimmed"}
+
+// Modes of the website. System is the mode of the computer.
 const (
-	Light Theme = "light"
-	Dark  Theme = "dark"
+	System Mode = "system"
+	Light  Mode = "light"
+	Dark   Mode = "dark"
 )
 
-// Title is the name for people.
-func (t Theme) Title() string {
-	return map[Theme]string{Light: "Light default", "light-high-contrast": "Light high contrast", "light-colorblind": "Light protanopia & deuteranopia", "light-tritanopia": "Light tritanopia",
-		Dark: "Dark default", "dark-high-contrast": "Dark high contrast", "dark-colorblind": "Dark protanopia & deuteranopia", "dark-tritanopia": "Dark tritanopia", "dark-dimmed": "Dark dimmed"}[t]
-}
+// Modes in the order in which they are shown.
+var Modes = []Mode{System, Light, Dark}
 
 // Valid reports whether there is such a theme.
 func (t Theme) Valid() bool { return slices.Contains(Themes, t) }
 
-// or replaces a theme that nobody chose, or that does not exist any more.
-func (t Theme) or(other Theme) Theme {
-	if t.Valid() {
-		return t
-	}
-	return other
+// Valid reports whether there is such a mode.
+func (m Mode) Valid() bool { return slices.Contains(Modes, m) }
+
+// Title is the name for people.
+func (t Theme) Title() string {
+	return map[Theme]string{"default": "Default", "colorblind": "Protanopia & deuteranopia", "tritanopia": "Tritanopia", "dimmed": "Dimmed"}[t]
 }
 
-// Appearance is the choice of themes of an account. The empty one follows the
-// system.
+// Note says what is special about a theme.
+func (t Theme) Note() string {
+	return map[Theme]string{"default": "Green and red", "colorblind": "Blue and orange instead of green and red", "tritanopia": "Blue and red instead of green and red", "dimmed": "Softer colors in dark mode"}[t]
+}
+
+// Sheet is the name of the file with the colors of a theme for the light or
+// the dark mode.
+func (t Theme) Sheet(m Mode, contrast bool) string {
+	name := string(m)
+	// The light mode of dimmed is the one of the default theme.
+	if t.Valid() && t != "default" && (t != "dimmed" || m == Dark) {
+		name += "-" + string(t)
+	}
+	if contrast {
+		name += "-high-contrast"
+	}
+	return name
+}
+
+// Appearance is how the website looks for an account. The empty one is the
+// default theme in the mode of the computer.
 type Appearance struct {
-	Theme Theme `json:"theme,omitempty" jsonschema:"theme of the website; empty when it follows the light or dark mode of the computer"`
-	Day   Theme `json:"day_theme,omitempty" jsonschema:"theme for the light mode, when it follows the computer"`
-	Night Theme `json:"night_theme,omitempty" jsonschema:"theme for the dark mode, when it follows the computer"`
+	Theme        Theme `json:"theme,omitempty" jsonschema:"colors of the website"`
+	Mode         Mode  `json:"color_mode,omitempty" jsonschema:"light, dark or system for the mode of the computer"`
+	HighContrast bool  `json:"high_contrast,omitempty" jsonschema:"whether the website has more contrast"`
 }
 
-// Single reports whether one theme is used all the time.
-func (a Appearance) Single() bool { return a.Theme.Valid() }
-
-// Pair returns the themes for the light and for the dark mode of a computer.
-func (a Appearance) Pair() (day, night Theme) {
-	if a.Single() {
-		return a.Theme, a.Theme
+// Sheets returns the files with the colors for a computer in light and in dark
+// mode.
+func (a Appearance) Sheets() (light, dark string) {
+	light, dark = a.Theme.Sheet(Light, a.HighContrast), a.Theme.Sheet(Dark, a.HighContrast)
+	switch a.Mode {
+	case Light:
+		return light, light
+	case Dark:
+		return dark, dark
 	}
-	return a.Day.or(Light), a.Night.or(Dark)
+	return light, dark
 }

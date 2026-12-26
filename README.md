@@ -60,9 +60,9 @@ is written. A page never replaces something you are typing; it shows a message
 with a button instead.
 
 The website follows the light or dark mode of your computer. Under *Appearance* in
-the settings you can choose other themes, among them some with high contrast and
-some for color blindness, or do it with
-`nixplore account update --theme dark-dimmed`.
+the settings you can choose one of them for all the time, other colors, among them
+some for color blindness, and high contrast. The command line does it with
+`nixplore account update --color-mode dark --theme dimmed --high-contrast`.
 
 ## Put a configuration on a machine
 

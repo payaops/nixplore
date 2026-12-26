@@ -41,12 +41,15 @@
       <rect class="theme-link" x="8" y="30" width="44" height="4" rx="2"/><rect class="theme-muted" x="8" y="39" width="66" height="3" rx="1.5"/><rect class="theme-muted" x="8" y="46" width="54" height="3" rx="1.5"/><rect class="theme-button" x="8" y="58" width="34" height="13" rx="3"/>
       <rect class="theme-box" x="86.5" y="24.5" width="65" height="50" rx="3"/><circle class="theme-good" cx="96" cy="35" r="3"/><rect class="theme-text" x="103" y="33.5" width="36" height="3" rx="1.5"/><circle class="theme-bad" cx="96" cy="49" r="3"/><rect class="theme-text" x="103" y="47.5" width="28" height="3" rx="1.5"/><circle class="theme-done" cx="96" cy="63" r="3"/><rect class="theme-text" x="103" y="61.5" width="40" height="3" rx="1.5"/>
     </symbol></svg>
-    <form class="box-body stack themes" method="post" action="/settings/theme" hx-post="/settings/theme" hx-trigger="change" hx-target="#colors" hx-swap="outerHTML show:none" hx-sync="this:queue last">
+    {{$look := .Data.Look}}<form class="box-body stack themes" method="post" action="/settings/theme" hx-post="/settings/theme" hx-trigger="change" hx-target="#colors" hx-swap="outerHTML show:none" hx-sync="this:queue last">
       <p class="muted">Choose how nixplore looks for you{{if .Accounts}}, wherever you log in{{end}}. Your choice is saved right away.</p>
-      <div class="field"><label for="theme">Theme mode</label><select id="theme" name="theme"><option value="system"{{if not $me.Single}} selected{{end}}>Sync with system</option><option value="one"{{if $me.Single}} selected{{end}}>Single theme</option></select></div>
-      <fieldset class="theme-one"><legend>Theme</legend>{{template "theme-grid" dict "Name" "one" "Picked" .Data.One "Themes" .Data.Themes}}</fieldset>
-      <fieldset class="theme-two"><legend>{{icon "sun"}} Day theme</legend><p class="muted small">Used while your system is set to light mode.</p>{{template "theme-grid" dict "Name" "day" "Picked" .Data.Day "Themes" .Data.Themes}}</fieldset>
-      <fieldset class="theme-two"><legend>{{icon "moon"}} Night theme</legend><p class="muted small">Used while your system is set to dark mode.</p>{{template "theme-grid" dict "Name" "night" "Picked" .Data.Night "Themes" .Data.Themes}}</fieldset>
+      <fieldset><legend>Mode</legend><div class="segments">
+        <label><input type="radio" name="mode" value="system"{{if and (ne $look.Mode "light") (ne $look.Mode "dark")}} checked{{end}}>{{icon "device-desktop"}} System</label>
+        <label><input type="radio" name="mode" value="light"{{if eq $look.Mode "light"}} checked{{end}}>{{icon "sun"}} Light</label>
+        <label><input type="radio" name="mode" value="dark"{{if eq $look.Mode "dark"}} checked{{end}}>{{icon "moon"}} Dark</label></div></fieldset>
+      <label class="row"><span class="grow"><b>High contrast</b><br><span class="small muted">Stronger colors and lines, in every theme</span></span><input type="checkbox" role="switch" class="switch" name="contrast" value="1"{{if $look.HighContrast}} checked{{end}}></label>
+      <fieldset><legend>Theme</legend><div class="theme-grid">{{range .Data.Themes}}<label class="theme-card"><svg viewBox="0 0 160 84" aria-hidden="true"><use class="{{print "picture-light-" .}}" href="#theme-picture"/><use class="picture-dark {{print "picture-dark-" .}}" href="#theme-picture"/></svg>
+        <span><input type="radio" name="theme" value="{{.}}"{{if eq . $look.Theme}} checked{{end}}><span><b>{{.Title}}</b><small class="muted">{{.Note}}</small></span></span></label>{{end}}</div></fieldset>
       <noscript><button class="btn">Save</button></noscript>
     </form>
   </section>
