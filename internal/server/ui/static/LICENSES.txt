@@ -2,7 +2,7 @@ nixplore contains parts of these projects:
 
 htmx.min.js: htmx 2.0.11, https://htmx.org, Zero-Clause BSD
 The icons: Octicons 19.44.0, https://primer.style/octicons, MIT License, Copyright (c) 2026 GitHub Inc.
-The colors in app.css: Primer Primitives, https://primer.style/primitives, MIT License, Copyright (c) 2018 GitHub Inc.
+The colors in the files theme-*.css: Primer Primitives, https://primer.style/primitives, MIT License, Copyright (c) 2018 GitHub Inc.
 
 nixplore is not affiliated with, endorsed by or sponsored by GitHub.
 

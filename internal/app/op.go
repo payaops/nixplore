@@ -78,6 +78,8 @@ func register[In, Out any](o Op, f func(*App, context.Context, In) (Out, error))
 		reflect.TypeFor[store.Role]():       {Type: "string", Enum: []any{"member", "builder", "admin"}},
 		reflect.TypeFor[hosting.ID]():       {Type: "string", Enum: []any{"github", "gitlab", "codeberg"}},
 		reflect.TypeFor[cloud.ID]():         {Type: "string", Enum: []any{"hetzner", "digitalocean"}},
+		reflect.TypeFor[store.Theme]():      {Type: "string", Enum: []any{"default", "colorblind", "tritanopia", "dimmed"}},
+		reflect.TypeFor[store.Mode]():       {Type: "string", Enum: []any{"system", "light", "dark"}},
 		reflect.TypeFor[Level]():            {Type: "string", Enum: levelNames()},
 	}})
 	if err != nil {

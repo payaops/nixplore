@@ -96,3 +96,4 @@
 
 {{/* contact: who runs the website, or nil */}}
 {{define "contact"}}{{with .}}{{with .Name}}{{.}}, {{end}}<a href="{{.Link}}">{{.Text}}</a>{{else}}the administrator of this website{{end}}{{end}}
+{{define "colors"}}<div id="colors" hidden data-day="{{.Day}}" data-night="{{.Night}}" data-scheme="{{.Scheme}}"></div>{{end}}

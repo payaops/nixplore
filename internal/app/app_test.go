@@ -311,6 +311,29 @@ func TestAccess(t *testing.T) {
 	fails(t, a, as, "update_account", `{"password":"another one 1","old_password":"no"}`, Invalid, "old password")
 	call[*store.User](t, a, as, "update_account", `{"password":"another one 1","old_password":"correct horse"}`)
 	login("alice", "another one 1")
+
+	// The theme of the website.
+	look := func(in, light, dark string) {
+		t.Helper()
+		call[*store.User](t, a, as, "update_account", in)
+		u, err := a.Store.User(ctx, "alice")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l, d := u.Sheets(); l != light || d != dark {
+			t.Errorf("%s: %s and %s", in, l, d)
+		}
+		as = WithActor(context.Background(), Actor{User: u, Scope: store.AdminScope})
+	}
+	look(`{}`, "light", "dark")
+	look(`{"theme":"dimmed"}`, "light", "dark-dimmed")
+	look(`{"high_contrast":true}`, "light-high-contrast", "dark-dimmed-high-contrast")
+	look(`{"theme":"tritanopia","color_mode":"dark"}`, "dark-tritanopia-high-contrast", "dark-tritanopia-high-contrast")
+	look(`{"git_name":"Alice"}`, "dark-tritanopia-high-contrast", "dark-tritanopia-high-contrast")
+	look(`{"high_contrast":false,"color_mode":"light"}`, "light-tritanopia", "light-tritanopia")
+	look(`{"color_mode":"system"}`, "light-tritanopia", "dark-tritanopia")
+	fails(t, a, as, "update_account", `{"theme":"pink"}`, Invalid, "theme must be")
+	fails(t, a, as, "update_account", `{"color_mode":"dim"}`, Invalid, "color_mode must be")
 	call[*store.User](t, a, ctx, "update_user", `{"name":"alice","password":"set by admin"}`)
 	u, err := a.Store.User(ctx, "alice")
 	if err != nil {

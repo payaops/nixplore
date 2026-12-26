@@ -20,7 +20,7 @@ func init() {
 	register(Op{Name: "whoami", Title: "Show your account", Group: "Accounts", Use: "account show", Idempotent: true,
 		Description: "Shows who you are and what you may do on this server."}, (*App).WhoAmI)
 	register(Op{Name: "update_account", Title: "Change your account", Group: "Accounts", Use: "account update", Scope: store.WriteScope, Account: true, Idempotent: true,
-		Description: "Changes your password, or the name and address in the commits of your releases."}, (*App).UpdateAccount)
+		Description: "Changes your password, the name and address in the commits of your releases, or the theme of the website."}, (*App).UpdateAccount)
 	register(Op{Name: "list_tokens", Title: "List access tokens", Group: "Accounts", Use: "token list", Account: true, Idempotent: true,
 		Description: "Lists your access tokens."}, (*App).ListTokens)
 	register(Op{Name: "create_token", Title: "Create an access token", Group: "Accounts", Use: "token create NAME", Scope: store.WriteScope, Account: true,
@@ -97,10 +97,13 @@ func (a *App) WhoAmI(ctx context.Context, _ none) (*Me, error) {
 
 // AccountRequest changes the current account.
 type AccountRequest struct {
-	OldPassword string `json:"old_password,omitempty" jsonschema:"needed to change the password"`
-	Password    string `json:"password,omitempty" jsonschema:"new password"`
-	GitName     string `json:"git_name,omitempty" jsonschema:"name in the commits of releases"`
-	GitEmail    string `json:"git_email,omitempty" jsonschema:"email address in the commits of releases, visible to everybody who sees them"`
+	OldPassword  string      `json:"old_password,omitempty" jsonschema:"needed to change the password"`
+	Password     string      `json:"password,omitempty" jsonschema:"new password"`
+	GitName      string      `json:"git_name,omitempty" jsonschema:"name in the commits of releases"`
+	GitEmail     string      `json:"git_email,omitempty" jsonschema:"email address in the commits of releases, visible to everybody who sees them"`
+	Theme        store.Theme `json:"theme,omitempty" jsonschema:"colors of the website"`
+	Mode         store.Mode  `json:"color_mode,omitempty" jsonschema:"system for the mode of your computer, light or dark"`
+	HighContrast *bool       `json:"high_contrast,omitempty" jsonschema:"more contrast on the website"`
 }
 
 // UpdateAccount changes the current account.
@@ -131,6 +134,21 @@ func (a *App) UpdateAccount(ctx context.Context, in AccountRequest) (*store.User
 			return nil, &Problem{Code: Invalid, Message: "that is not an email address", Fields: map[string]string{"git_email": "not an email address"}}
 		}
 		u.GitEmail = in.GitEmail
+	}
+	if in.Theme != "" {
+		if !in.Theme.Valid() {
+			return nil, &Problem{Code: Invalid, Message: "theme must be default, colorblind, tritanopia or dimmed", Fields: map[string]string{"theme": "unknown"}}
+		}
+		u.Theme = in.Theme
+	}
+	if in.Mode != "" {
+		if !in.Mode.Valid() {
+			return nil, &Problem{Code: Invalid, Message: "color_mode must be system, light or dark", Fields: map[string]string{"color_mode": "unknown"}}
+		}
+		u.Mode = in.Mode
+	}
+	if in.HighContrast != nil {
+		u.HighContrast = *in.HighContrast
 	}
 	if err := a.Store.UpdateUser(ctx, &u); err != nil || in.Password == "" {
 		return &u, err

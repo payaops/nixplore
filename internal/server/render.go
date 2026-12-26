@@ -38,10 +38,10 @@ var ui embed.FS
 
 // pages holds the parsed templates, one set for each page.
 type pages struct {
-	parts *template.Template // pieces that are also sent on their own
-	pages map[string]*template.Template
-	style []byte // colours of highlighted code
-	stamp string // changes with the static files
+	parts    *template.Template // pieces that are also sent on their own
+	pages    map[string]*template.Template
+	previews []byte // all themes, for pictures of them
+	stamp    string // changes with the static files
 }
 
 func loadPages() (*pages, error) {
@@ -70,11 +70,21 @@ func loadPages() (*pages, error) {
 	if p.parts, err = base.Clone(); err != nil {
 		return nil, err
 	}
-	var css bytes.Buffer
-	if err := formatter(false).WriteCSS(&css, styles.Get("github-dark")); err != nil {
-		return nil, err
+	for _, mode := range []store.Mode{store.Light, store.Dark} {
+		for _, t := range store.Themes {
+			for _, contrast := range []bool{false, true} {
+				css, err := ui.ReadFile("ui/static/theme-" + t.Sheet(mode, contrast) + ".css")
+				if err != nil {
+					return nil, err
+				}
+				at := ".picture-" + string(mode) + "-" + string(t)
+				if contrast {
+					at = ".themes:has([name=contrast]:checked) " + at
+				}
+				p.previews = append(p.previews, bytes.Replace(css, []byte(":root"), []byte(at), 1)...)
+			}
+		}
 	}
-	p.style = regexp.MustCompile(`background-color: ?#[0-9a-fA-F]+;?`).ReplaceAll(css.Bytes(), nil) // the boxes have their own
 	var all strings.Builder
 	fs.WalkDir(ui, "ui/static", func(n string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
@@ -83,7 +93,6 @@ func loadPages() (*pages, error) {
 		}
 		return err
 	})
-	all.Write(p.style)
 	p.stamp = secret.Digest(all.String())[:12]
 	return p, nil
 }
@@ -92,8 +101,8 @@ func loadPages() (*pages, error) {
 func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("file")
 	data, err := ui.ReadFile("ui/static/" + name)
-	if name == "code.css" {
-		data, err = s.pages.style, nil
+	if name == "previews.css" {
+		data, err = s.pages.previews, nil
 	}
 	if err != nil {
 		http.NotFound(w, r)
@@ -117,6 +126,7 @@ type view struct {
 	Me       *store.User
 	Accounts bool // people log in
 	Stamp    string
+	Colors   colors
 	Query    string // of the search field
 	Flash    []flash
 	Path     string
@@ -124,6 +134,26 @@ type view struct {
 	Data     any
 
 	who app.Actor
+}
+
+// colors are the stylesheets with the theme of somebody.
+type colors struct {
+	Day, Night string // for the light and the dark mode of the computer
+	Scheme     string // before the stylesheet is there
+}
+
+func (s *Server) colors(u *store.User) colors {
+	var a store.Appearance // visitors follow the system
+	if u != nil {
+		a = u.Appearance
+	}
+	day, night := a.Sheets()
+	address := func(sheet string) string { return "/static/theme-" + sheet + ".css?v=" + s.pages.stamp }
+	c := colors{Day: address(day), Night: address(night), Scheme: "light dark"}
+	if a.Mode == store.Light || a.Mode == store.Dark {
+		c.Scheme = string(a.Mode)
+	}
+	return c
 }
 
 // Can reports whether the login may do something.
@@ -144,7 +174,7 @@ func say(w http.ResponseWriter, kind, format string, args ...any) {
 
 func (s *Server) view(w http.ResponseWriter, r *http.Request, title string, data any) *view {
 	who := app.ActorFrom(r.Context())
-	v := &view{Title: title, Me: who.User, Accounts: s.app.Accounts, Stamp: s.pages.stamp, Path: r.URL.Path, Data: data, who: who}
+	v := &view{Title: title, Me: who.User, Accounts: s.app.Accounts, Stamp: s.pages.stamp, Colors: s.colors(who.User), Path: r.URL.Path, Data: data, who: who}
 	if c, err := r.Cookie(flashCookie); err == nil {
 		var f flash
 		if text, err := url.QueryUnescape(c.Value); err == nil && json.Unmarshal([]byte(text), &f) == nil && f.Text != "" {

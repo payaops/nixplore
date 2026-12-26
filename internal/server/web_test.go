@@ -461,6 +461,82 @@ func TestTemplates(t *testing.T) {
 	}
 }
 
+// Every theme has all the colors that the pages use, and no others.
+func TestThemeColors(t *testing.T) {
+	css, _ := ui.ReadFile("ui/static/app.css")
+	names := func(pattern string, text []byte) map[string]bool {
+		out := map[string]bool{}
+		for _, m := range regexp.MustCompile(pattern).FindAllSubmatch(text, -1) {
+			out[string(m[1])] = true
+		}
+		return out
+	}
+	used, own := names(`var\(--([\w-]+)\)`, css), names(`(?m)^  --([\w-]+):`, css)
+	files, _ := fs.Glob(ui, "ui/static/theme-*.css")
+	unused, colors := map[string]bool{}, map[string]string{}
+	for _, f := range files {
+		unused[f] = true
+	}
+	for _, x := range store.Themes {
+		if x.Title() == "" || x.Note() == "" {
+			t.Errorf("%s has no title or no note", x)
+		}
+		for _, mode := range []store.Mode{store.Light, store.Dark} {
+			for _, contrast := range []bool{false, true} {
+				f := "ui/static/theme-" + x.Sheet(mode, contrast) + ".css"
+				file, err := ui.ReadFile(f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				delete(unused, f)
+				if !strings.Contains(string(file), "color-scheme: "+string(mode)+";") {
+					t.Errorf("%s is not for the %s mode", f, mode)
+				}
+				has := names(`(?m)^  --([\w-]+):`, file)
+				for n := range used {
+					if !has[n] && !own[n] {
+						t.Errorf("%s has no color %s", f, n)
+					}
+				}
+				for n := range has {
+					if !used[n] {
+						t.Errorf("nothing uses the color %s of %s", n, f)
+					}
+				}
+				_, text, _ := strings.Cut(string(file), "{")
+				if other := colors[text]; other != "" && other != f {
+					t.Errorf("%s is the same as %s", f, other)
+				}
+				colors[text] = f
+			}
+		}
+	}
+	if len(unused) > 0 {
+		t.Errorf("no theme uses %v", unused)
+	}
+}
+
+func TestThemes(t *testing.T) {
+	s := start(t, false)
+	visitor, b := s.browser(), s.browser().key()
+	sheets := func(b *browser, light, dark string) {
+		t.Helper()
+		b.get("/").is(200).has(`<link rel="stylesheet" href="/static/theme-`+light+`.css?v=`, `<link rel="stylesheet" href="/static/theme-`+dark+`.css?v=`, `data-day="/static/theme-`+light+`.css?v=`)
+	}
+	sheets(b, "light", "dark")
+	b.get("/settings").is(200).has("Dimmed", `value="system" checked`, `value="default" checked`, `name="contrast" value="1">`)
+	b.part("POST", "/settings/theme", "mode", "dark", "theme", "dimmed", "contrast", "1").is(200).has(`id="colors"`, "theme-dark-dimmed-high-contrast.css", `data-scheme="dark"`).hasNot("<main")
+	sheets(b, "dark-dimmed-high-contrast", "dark-dimmed-high-contrast")
+	b.get("/settings").is(200).has(`value="dark" checked`, `value="dimmed" checked`, `name="contrast" value="1" checked>`)
+	sheets(visitor, "light", "dark") // nobody else sees it
+	if p := b.post("/settings/theme", "mode", "system", "theme", "tritanopia").is(200); p.Path != "/settings" {
+		t.Errorf("after the form: %s", p.Path)
+	}
+	sheets(b, "light-tritanopia", "dark-tritanopia")
+	b.part("POST", "/settings/theme", "theme", "pink").is(400).has("must be default")
+	b.get("/static/previews.css").is(200).has("\n.picture-dark-dimmed {", ":checked) .picture-light-default {").hasNot(":root")
+}
+
 func TestEntries(t *testing.T) {
 	var tree gen.Tree
 	for _, p := range []string{"flake.nix", "home/kim/files/.config/hypr/hyprland.lua", "home/kim/default.nix", "hosts/a/default.nix", "hosts/b/default.nix", ".gitignore", "x/y/z"} {

@@ -6,7 +6,7 @@
 (() => {
   "use strict";
 
-  // Colours. The class names are those of chroma, which colours code.css.
+  // Colours. The class names are those of chroma, which app.css colours.
 
   const words = (list) => new Set(list.split(" "));
   const nixKeywords = words("let in with inherit if then else assert rec or");

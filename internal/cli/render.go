@@ -480,7 +480,7 @@ func (c *cli) print(v any) error {
 		if n == "" && v.IsAdmin() { // others are not told
 			n = "not installed"
 		}
-		c.pairs("account", v.Name, "email", v.Email, "role", string(v.Role), "scope", string(v.Scope), "commits as", git, "Nix", n, "builds run on", v.BuildsOn, "SSH key", v.SSHKey, "nixplore", v.Version)
+		c.pairs("account", v.Name, "email", v.Email, "role", string(v.Role), "scope", string(v.Scope), "commits as", git, "Nix", n, "builds run on", v.BuildsOn, "SSH key", v.SSHKey, "theme", themes(v.User), "nixplore", v.Version)
 	case *app.TokenList:
 		var rows [][]string
 		for _, t := range v.Tokens {
@@ -507,13 +507,22 @@ func (c *cli) print(v any) error {
 			c.printf("Password: %s\n", v.Password)
 		}
 	case *store.User:
-		c.pairs("account", v.Name, "role", string(v.Role), "commits as", strings.TrimSpace(v.GitName+" "+v.GitEmail))
+		c.pairs("account", v.Name, "role", string(v.Role), "commits as", strings.TrimSpace(v.GitName+" "+v.GitEmail), "theme", themes(v))
 	case *nix.Explanation:
 		c.explain(c.out, s, &app.Problem{Explanation: v})
 	default:
 		return c.generic(v)
 	}
 	return nil
+}
+
+// themes says how the website looks for somebody.
+func themes(u *store.User) string {
+	text := fmt.Sprintf("%s, %s mode", u.Theme, u.Mode)
+	if u.HighContrast {
+		text += ", high contrast"
+	}
+	return text
 }
 
 // generic prints results without a layout of their own.
