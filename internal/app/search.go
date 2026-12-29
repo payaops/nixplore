@@ -236,9 +236,10 @@ func (a *App) SearchFlakes(ctx context.Context, q FlakeQuery) (FlakeResult, erro
 		out.Known = append(out.Known, KnownFlake{k.Name, k.Title, k.Summary, k.Category, k.URL, k.Modules, k.Overlay, k.Package, k.Homepage})
 	}
 	published, _, err := a.Store.Flakes(ctx, store.FlakeFilter{Query: q.Query, Tag: q.Category, Limit: 50})
-	for _, f := range published {
-		out.Published = append(out.Published, summarize(f))
+	if err != nil {
+		return out, err
 	}
+	out.Published, err = a.published(ctx, published)
 	return out, err
 }
 

@@ -1,7 +1,9 @@
 {{define "main"}}
-<h1>What do you want to make?</h1>
-<p class="lead">A wizard asks a few questions and writes the code. You can change every detail afterwards.</p>
-{{range .Data.Groups}}<h2 class="mt mb-sm">{{.Title}}</h2><div class="grid">{{range .Cards}}{{template "wizard-card" .}}{{end}}</div>{{end}}
+<h1>What do you want to do?</h1>
+<p class="lead">A wizard asks a few questions and writes the code. Nothing is installed before you say so, and you can change every detail afterwards.</p>
+{{template "start-here" dict "Cards" .Data.Starts "To" ""}}
+<h2 class="mt-lg">All wizards</h2>
+{{range .Data.Groups}}<h3 class="mt mb-sm">{{.Title}}</h3><div class="grid">{{range .Cards}}{{template "wizard-card" .}}{{end}}</div>{{end}}
 <div class="cols half mt-lg">
   <form class="box" id="empty" method="post" action="/new">
     <div class="box-head"><h2>Start with an empty flake</h2></div>

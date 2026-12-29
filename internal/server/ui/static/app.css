@@ -147,6 +147,12 @@ main.narrow { max-width: 480px; }
 .grid.small-cards { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
 .card { display: flex; flex-direction: column; gap: 6px; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-subtle); color: var(--fg); text-align: left; }
 a.card:hover { border-color: var(--accent); text-decoration: none; background: var(--bg-hover); }
+.starts { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.card.start { border-color: var(--accent-line); background: var(--accent-bg); }
+.card.start .row svg, .card.start .go { color: var(--accent); }
+.card.start .go { margin-top: auto; padding-top: 6px; font-weight: 600; }
+.nav a.start { display: inline-flex; align-items: center; gap: 6px; }
+.nav a.start svg { color: var(--accent); }
 .card .row { font-weight: 600; font-size: 15px; }
 .card .row svg { color: var(--fg-muted); }
 .card.compact { padding: 8px 12px; flex-direction: row; align-items: center; }
@@ -164,6 +170,7 @@ a.card:hover { border-color: var(--accent); text-decoration: none; background: v
 .btn.red { color: var(--danger); }
 .btn.red svg { color: inherit; }
 .btn.red:hover:not(:disabled) { background: var(--danger-strong); border-color: var(--btn-line); color: #fff; }
+.btn.large { padding: 9px 20px; font-size: 16px; }
 .btn.sm { padding: 3px 12px; font-size: 12px; }
 .btn.block { width: 100%; }
 .btn.quiet { border-color: transparent; background: transparent; }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -287,8 +288,8 @@ func (c *cli) print(v any) error {
 		}
 		if len(v.Findings) == 0 {
 			c.printf("%s\n", s.green("No problems found."))
-		} else if slices.ContainsFunc(v.Findings, func(f vet.Finding) bool { return f.Severity == vet.Error && len(f.Fixes) > 0 }) {
-			c.printf("\nApply the first fix of every error with: nixplore fix %s\n", v.Flake)
+		} else if slices.ContainsFunc(v.Findings, func(f vet.Finding) bool { return f.ClearFix() != nil }) {
+			c.printf("\nRepair the slips that need no decision with: nixplore fix %s\n", v.Flake)
 		}
 	case *app.FilesResult:
 		c.files(v)
@@ -1002,11 +1003,29 @@ func (c *cli) mirror(m *store.Mirror) {
 	}
 }
 
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 func (c *cli) plan(v *app.Plan) {
 	s := c.style
 	c.printf("%s %s\n", s.bold(v.Unit), s.dim(v.Release+" of "+v.Flake))
 	c.notes(v.Notes)
-	for _, w := range v.Ways {
+	if v.Why != "" {
+		c.printf("%s %s\n", s.green("Easiest for you:"), s.bold(v.Recommended().Title))
+		c.printf("%s\n", wrap(v.Why, 90))
+		if v.Save {
+			c.printf("%s\n  %s\n", s.yellow("Save the changes as a release first:"), s.blue("nixplore release create "+v.Flake))
+		}
+	}
+	ways := slices.Clone(v.Ways)
+	slices.SortStableFunc(ways, func(a, b app.Way) int { // the easiest one first
+		return cmp.Compare(btoi(b.ID == v.Best), btoi(a.ID == v.Best))
+	})
+	for _, w := range ways {
 		title := w.Title
 		if w.Erases {
 			title += "  " + s.red("(deletes data)")

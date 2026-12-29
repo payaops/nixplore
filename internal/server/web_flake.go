@@ -523,9 +523,15 @@ func (s *Server) flakeSettings(w http.ResponseWriter, r *http.Request) error {
 			others = append(others, k)
 		}
 	}
+	var exposed []string
+	if f.Visibility != store.Public { // it can still become visible to more people
+		if exposed, err = s.app.Exposed(r.Context(), f.Flake); err != nil {
+			return err
+		}
+	}
 	doc, _ := json.MarshalIndent(f.Doc, "", "  ")
 	s.flakeView(w, r, "flake-settings", "Settings · "+f.Ref(), f, data{"Mirrors": mirrors.Mirrors, "Connected": connected, "Connectable": connectable, "Channels": known.Channels(), "Systems": model.Systems,
-		"Categories": known.FlakeCategories, "Known": others, "JSON": string(doc), "File": r.FormValue("file")})
+		"Categories": known.FlakeCategories, "Known": others, "JSON": string(doc), "Exposed": exposed, "File": r.FormValue("file")})
 	return nil
 }
 
@@ -586,7 +592,7 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request) error {
 		if len(res.Fixed) == 0 {
 			say(w, "", "Nothing could be fixed without your decision.")
 		} else {
-			say(w, "success", "Fixed:\n\n- %s", strings.Join(res.Fixed[:min(12, len(res.Fixed))], "\n- "))
+			say(w, "success", "Fixed:\n\n- %s\n\nThe [history](%s/history) goes back to how it was.", strings.Join(res.Fixed[:min(12, len(res.Fixed))], "\n- "), base)
 		}
 		return leave(w, r, back(r, base+"/checks"))
 	case "update":
@@ -610,7 +616,7 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request) error {
 		sayResult(w, res)
 		return leave(w, r, base+"/history")
 	case "share":
-		if _, err := run[*app.ShareResult](s, r, "share_flake", app.ShareRequest{Flake: name, Visibility: store.Visibility(r.FormValue("visibility")), NewLink: r.FormValue("new_link") != ""}); err != nil {
+		if _, err := run[*app.ShareResult](s, r, "share_flake", app.ShareRequest{Flake: name, Visibility: store.Visibility(r.FormValue("visibility")), NewLink: r.FormValue("new_link") != "", Passwords: r.FormValue("accept_passwords") != ""}); err != nil {
 			return err
 		}
 		say(w, "success", "%s", map[string]string{"public": "Everybody who reaches this server can see the flake now. They get its latest release.", "unlisted": "Whoever has the secret link can see the flake now. They get its latest release.",

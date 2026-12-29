@@ -31,7 +31,7 @@ func TestWatch(t *testing.T) {
 	fails(t, a, eve, "watch_changes", `{"flake":"ada/x"}`, NotFound, "")
 	fails(t, a, ada, "watch_changes", `{"flake":"x","seen":"?"}`, Invalid, "last answer")
 	call[*ShareResult](t, a, ada, "share_flake", `{"flake":"x","visibility":"public"}`)
-	fails(t, a, eve, "watch_changes", `{"flake":"ada/x"}`, Forbidden, "belongs to ada")
+	fails(t, a, eve, "watch_changes", `{"flake":"ada/x"}`, NotFound, "no release yet")
 
 	watch := func(in string) *Changes { t.Helper(); return call[*Changes](t, a, ada, "watch_changes", in) }
 	one, all, other := watch(`{"flake":"x"}`), watch(`{}`), watch(`{"flake":"y","no_jobs":true}`)

@@ -112,7 +112,7 @@ func (a *App) Findings(ctx context.Context, doc *model.Flake) []vet.Finding {
 }
 
 func (a *App) vet(ctx context.Context, f *store.Flake) *VetResult {
-	r := &VetResult{Flake: f.Ref(), Rev: f.Rev, Findings: a.Findings(ctx, f.Doc)}
+	r := &VetResult{Flake: f.Ref(), Rev: f.Rev, Findings: append(a.Findings(ctx, f.Doc), sharedSecrets(ctx, f)...)}
 	r.Errors = vet.Errors(r.Findings)
 	if r.Findings == nil {
 		r.Findings = []vet.Finding{}
@@ -132,7 +132,9 @@ func (a *App) VetFlake(ctx context.Context, in FlakeRef) (*VetResult, error) {
 	return a.vet(ctx, f), nil
 }
 
-// FixFlake applies suggested fixes until there is nothing left to fix.
+// FixFlake applies the fixes that need no decision. It leaves everything alone
+// that was not found before the first of them, so that it only does what the
+// person could see.
 func (a *App) FixFlake(ctx context.Context, in FlakeRef) (*VetResult, error) {
 	f, err := a.own(ctx, in.Flake)
 	if err != nil {
@@ -140,20 +142,22 @@ func (a *App) FixFlake(ctx context.Context, in FlakeRef) (*VetResult, error) {
 	}
 	next := f.Doc
 	var fixed []string
-	tried := map[string]bool{}
+	open := map[string]bool{}
+	for _, x := range a.Findings(ctx, next) {
+		open[x.Key()] = x.ClearFix() != nil
+	}
 	for {
 		found := a.Findings(ctx, next)
-		i := slices.IndexFunc(found, func(x vet.Finding) bool {
-			return x.Severity != vet.Info && len(x.Fixes) > 0 && !tried[x.Code+x.Unit+x.Where]
-		})
+		i := slices.IndexFunc(found, func(x vet.Finding) bool { return open[x.Key()] && x.ClearFix() != nil })
 		if i < 0 {
 			break
 		}
 		x := found[i]
-		tried[x.Code+x.Unit+x.Where] = true
-		if n, _, err := next.Apply(x.Fixes[0].Changes); err == nil {
+		open[x.Key()] = false
+		fix := x.ClearFix()
+		if n, _, err := next.Apply(fix.Changes); err == nil {
 			next = n
-			fixed = append(fixed, strings.TrimSpace(x.Unit+" "+x.Where)+": "+x.Fixes[0].Title)
+			fixed = append(fixed, strings.TrimSpace(x.Unit+" "+x.Where)+": "+fix.Title)
 		}
 	}
 	if len(fixed) > 0 {

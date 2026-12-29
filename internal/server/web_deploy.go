@@ -93,14 +93,14 @@ func (s *Server) deployPage(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	d := data{"P": p, "NoLinks": release == "draft" && f.Unsaved, "At": f.Base + "/deploy/" + p.Unit, "Release": release, "Images": known.Images, "Open": r.FormValue("way"), "Kind": model.Kind(r.PathValue("kind")), "Apart": s.app.Builds != nil}
+	d := data{"P": p, "NoLinks": release == "draft" && f.Unsaved, "At": f.Base + "/deploy/" + p.Unit, "Release": release, "Pinned": p.Release, "Images": known.Images, "Open": r.FormValue("way"), "Kind": model.Kind(r.PathValue("kind")), "Apart": s.app.Builds != nil}
 	var tags []string
 	for i := f.Releases; i > 0; i-- {
 		tags = append(tags, fmt.Sprintf("v%d", i))
 	}
 	d["Tags"] = tags
-	if len(p.Ways) == 1 {
-		d["Open"] = p.Ways[0].ID
+	if d["Open"] == "" {
+		d["Open"] = p.Best
 	}
 	if f.Editable && d["Kind"] == model.NixOS && app.ActorFrom(r.Context()).Allowed(store.WriteScope) {
 		l, err := run[*app.CloudList](s, r, "list_clouds", data{})

@@ -20,7 +20,9 @@
     <label class="choice wide"><input type="radio" name="visibility" value="unlisted"{{if eq (print $f.Visibility) "unlisted"}} checked{{end}}><span class="grow"><b>Secret link</b><small>Everybody who knows the address.</small></span>{{icon "link"}}</label>
     <label class="choice wide"><input type="radio" name="visibility" value="public"{{if eq (print $f.Visibility) "public"}} checked{{end}}><span class="grow"><b>Public</b><small>Listed under Flakes, everybody can read and copy it.</small></span>{{icon "globe"}}</label></div>
   {{if eq (print $f.Visibility) "unlisted"}}<label class="check mt-sm"><input type="checkbox" name="new_link" value="1"><span>Make a new link, the old one stops working</span></label>{{end}}
-  <p class="muted small mt-sm">Others always get the latest release, never unfinished changes. Hashes of passwords in the configuration are visible to them.</p>
+  <p class="muted small mt-sm">Others always get the latest release, never unfinished changes.{{if not $f.Releases}} There is no release yet, so they see nothing before you create the first one.{{end}}</p>
+  {{with .Data.Exposed}}<div class="flash warn mt-sm">{{icon "alert"}}<div class="grow"><p class="strong">Others could read passwords or their hashes</p><ul>{{range .}}<li class="break">{{.}}</li>{{end}}</ul><p>Weak passwords can be guessed from their hash. Remove them from the flake, or use an option such as <code>hashedPasswordFile</code>. Releases keep what they contain, so passwords of older releases stay readable.</p>
+    <label class="check"><input type="checkbox" name="accept_passwords" value="1"><span>Share it anyway</span></label></div></div>{{end}}
   <button class="btn primary mt-sm">Save</button></div>
   <div class="box-foot stack-sm"><p class="strong">Address in the browser</p>{{template "cmd" $f.Access.Web}}<p class="strong">For Nix</p>{{template "cmd" $f.Access.Flake}}<p class="strong">For git</p>{{template "cmd" $f.Access.Git}}{{with $f.Access.Note}}<p class="muted small">{{.}}</p>{{end}}</div></form>
 

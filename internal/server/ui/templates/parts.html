@@ -57,6 +57,9 @@
 
 {{define "wizard-card"}}<a class="card" href="/wizards/{{.ID}}{{.Query}}"><span class="row">{{icon .Icon}} {{.Title}}</span><span class="muted">{{.Summary}}</span></a>{{end}}
 
+{{/* start-here: Cards, To (what comes before the address). The wizards by what people want to do, for those who do not know the words of Nix yet */}}
+{{define "start-here"}}{{$to := .To}}<div class="grid starts">{{range .Cards}}<a class="card start" href="{{$to}}/wizards/{{.ID}}"><span class="row">{{icon .Icon "big"}} {{.Title}}</span><span class="muted">{{.Summary}}</span><span class="go">Start {{icon "arrow-right"}}</span></a>{{end}}</div>{{end}}
+
 {{define "blank"}}<div class="blank">{{icon .icon "big"}}<h3>{{.title}}</h3><p class="muted">{{.text}}</p></div>{{end}}
 
 {{/* findings: Base, Findings, Editable, Units (show which unit) */}}

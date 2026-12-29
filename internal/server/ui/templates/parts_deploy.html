@@ -1,16 +1,21 @@
 {{/* deploy-way: one way to use a unit. Way, D (data of the page), F (flake), Can (build) */}}
 {{define "deploy-way"}}{{$w := .Way}}{{$at := .D.At}}<details class="box way" id="way-{{$w.ID}}" name="way"{{if eq .D.Open $w.ID}} open{{end}}>
-  <summary class="box-head"><span class="grow"><b>{{$w.Title}}</b>{{if $w.Erases}} <span class="label red">deletes data</span>{{end}}{{if or $w.Method (eq $w.ID "cloud")}} <span class="label green">nixplore does it</span>{{end}}<br><span class="muted">{{$w.When}}</span></span>{{icon "chevron-right" "chev"}}</summary>
+  <summary class="box-head"><span class="grow"><b>{{$w.Title}}</b>{{if and .D.P.Best (eq .D.P.Best $w.ID)}} <span class="label blue">{{icon "star"}} easiest for you</span>{{end}}{{if $w.Erases}} <span class="label red">deletes data</span>{{end}}{{if or $w.Method (eq $w.ID "cloud")}} <span class="label green">nixplore does it</span>{{end}}<br><span class="muted">{{$w.When}}</span></span>{{icon "chevron-right" "chev"}}</summary>
   <div class="box-body stack">
+    {{if and .D.P.Best (eq .D.P.Best $w.ID)}}{{template "deploy-why" .}}{{end}}
     {{with $w.Blocked}}<div class="flash warn">{{icon "alert"}}<div class="grow"><p>{{.}}</p></div></div>{{end}}
     {{if and $w.Method (not $w.Blocked)}}{{template "deploy-form" .}}{{end}}
     {{if and (eq $w.ID "cloud") .F.Editable (not $w.Blocked)}}{{template "deploy-cloud" .}}{{end}}
     {{if $w.Steps}}{{if and (eq $w.ID "cloud") .F.Editable (not $w.Blocked)}}<p class="muted">Or on the command line:</p>{{end}}<ol class="plan">{{range $w.Steps}}<li><div class="markdown">{{md .Text}}</div>
       {{if .Command}}{{if hasPrefix "nixplore link create" .Command}}<button type="button" class="btn" hx-post="{{$at}}/link" hx-vals="{{json (dict "release" $.D.Release)}}" hx-target="next [data-new-link]" hx-swap="innerHTML" hx-disabled-elt="this">{{icon "link"}} Make an install link</button><div class="mt-sm" data-new-link></div>{{else}}{{template "cmd" .Command}}{{end}}{{end}}</li>{{end}}</ol>{{end}}
-    {{if and (eq $w.ID "image") .F.Editable}}<form class="row wrap" method="post" action="{{.F.Base}}/do/image"><input type="hidden" name="unit" value="{{.D.P.Unit}}"><input type="hidden" name="release" value="{{.D.Release}}">
+    {{if and (eq $w.ID "image") .F.Editable}}<form class="row wrap" method="post" action="{{.F.Base}}/do/image"><input type="hidden" name="unit" value="{{.D.P.Unit}}"><input type="hidden" name="release" value="{{.D.Pinned}}">
       <select name="format" aria-label="Format">{{range .D.Images}}<option value="{{.ID}}">{{.Title}}</option>{{end}}</select><button class="btn primary"{{if not .Can}} disabled{{end}}>{{icon "archive"}} Build it here</button></form>{{end}}
     {{if and $w.Changes (not $w.Blocked) .F.Editable}}<form method="post" action="{{.F.Base}}/apply"><input type="hidden" name="changes" value="{{json $w.Changes}}"><input type="hidden" name="back" value="{{$at}}?way={{$w.ID}}"><button class="btn primary">{{icon "check"}} Set it up</button></form>{{end}}
   </div></details>{{end}}
+
+{{/* deploy-why: why this way is the easiest one, and the release it needs first */}}
+{{define "deploy-why"}}{{with .D.P.Why}}<p>{{.}}</p>{{end}}
+{{if .D.P.Save}}<form class="flash" method="post" action="{{.F.Base}}/do/release">{{icon "tag"}}<div class="grow"><p class="strong">Save the changes as a release first</p><p>This way installs releases, and the latest one does not have your changes yet.</p></div><input type="hidden" name="until" value="eval"><button class="btn primary"{{if not .Can}} disabled{{end}}>Create a release</button></form>{{end}}{{end}}
 
 {{/* deploy-cloud: choose a provider, then a size with its price */}}
 {{define "deploy-cloud"}}{{if .D.Clouds}}<form method="post" action="{{.D.At}}/server" id="form-cloud" autocomplete="off">
@@ -28,7 +33,7 @@
 {{else}}<div class="flash warn">{{icon "alert"}}<p class="grow">The provider has no server that fits right now.</p></div>{{end}}{{end}}
 
 {{define "deploy-form"}}{{$w := .Way}}{{$at := .D.At}}{{$m := print $w.Method}}<form class="deploy-form" method="post" action="{{$at}}" id="form-{{$w.ID}}" autocomplete="off">
-  <input type="hidden" name="method" value="{{$m}}"><input type="hidden" name="release" value="{{.D.Release}}">
+  <input type="hidden" name="method" value="{{$m}}"><input type="hidden" name="release" value="{{.D.Pinned}}">
   {{if or (eq $m "ssh") (eq $m "erase")}}
   <div class="row wrap top"><div class="field grow"><label for="host-{{$w.ID}}" class="required">Machine</label><input class="block" id="host-{{$w.ID}}" name="host" placeholder="root@192.0.2.10" autocapitalize="none" spellcheck="false" required><div class="hint">{{if .F.Local}}The address, or a name from your SSH configuration.{{else}}An address that this server can reach.{{if .Can}} The SSH key of your account is in <a href="/settings#ssh">the settings</a>.{{end}}{{end}}</div></div>
     <div class="field"><label for="port-{{$w.ID}}">Port</label><input type="number" id="port-{{$w.ID}}" name="port" min="1" max="65535" placeholder="22"></div></div>
@@ -49,7 +54,7 @@
     {{if eq (print .D.Kind) "nixos"}}<label class="check mb-sm"><input type="checkbox" name="no_rollback" value="1"><span>Keep the new configuration even when the machine cannot be reached any more</span></label>
     <label class="check"><input type="checkbox" name="force" value="1"><span>Switch although the disks of the machine do not fit the configuration</span></label>{{end}}</div></details>{{end}}
   {{if eq $m "erase"}}<div id="machine"></div><button type="button" class="btn primary" hx-post="{{$at}}/look" hx-target="#machine" hx-include="closest form" hx-swap="innerHTML"{{if not .Can}} disabled{{end}}>{{icon "search"}} Look at the machine</button> <span class="muted small">Nothing is changed before you confirm.</span>
-  {{else}}<div class="row wrap"><button class="btn primary"{{if not .Can}} disabled{{end}}>{{icon "rocket"}} {{if eq $m "vm"}}Build and start it{{else if eq $m "ssh"}}Deploy{{else if eq (print .D.Kind) "package"}}Install{{else}}Use it here{{end}}</button>
+  {{else}}<div class="row wrap"><button class="btn primary"{{if not .Can}} disabled{{end}}>{{icon "rocket"}} {{if eq $m "vm"}}Build and start it{{else if eq $m "ssh"}}Deploy {{if ne .D.Pinned "draft"}}{{.D.Pinned}}{{end}}{{else if eq (print .D.Kind) "package"}}Install{{else}}Use {{if eq .D.Pinned "draft"}}it{{else}}{{.D.Pinned}}{{end}} here{{end}}</button>
   {{if eq $m "ssh"}}<button type="button" class="btn" hx-post="{{$at}}/look" hx-target="#look" hx-include="closest form" hx-swap="innerHTML">{{icon "search"}} Look at the machine first</button>{{end}}</div>{{if eq $m "ssh"}}<div id="look"></div>{{end}}{{end}}
 </form>{{end}}
 

@@ -138,6 +138,14 @@ type cards struct {
 	Cards []card
 }
 
+// starts leads people to a wizard who do not know the words of Nix yet.
+var starts = []card{
+	{ID: "desktop", Icon: "device-desktop", Title: "Set up a computer with NixOS", Summary: "A whole new system for a PC or laptop, with your desktop, apps and account."},
+	{ID: "home", Icon: "home", Title: "Bring my apps and settings along", Summary: "Keep your Linux or Mac. Shell, editor, Git and tools are the same on every computer."},
+	{ID: "devshell", Icon: "code", Title: "Get the tools for a project", Summary: "Compilers, tools and databases in one command, the same for everyone who works on it."},
+	{ID: "webapp", Icon: "globe", Title: "Host a website or an app", Summary: "Nextcloud, Immich, Forgejo or your own, with a web server, a database and HTTPS."},
+}
+
 // wizards groups the wizards the way they are shown. query is added to the
 // addresses.
 func wizards(query string, keep func(*wizard.Wizard) bool) []cards {
@@ -161,7 +169,7 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		v := s.view(w, r, "Nix without the learning curve", data{"Published": public.Published, "Groups": wizards("", nil), "Local": !s.app.Accounts})
+		v := s.view(w, r, "Nix without the learning curve", data{"Published": public.Published, "Starts": starts, "Groups": wizards("", nil), "Local": !s.app.Accounts})
 		s.page(w, http.StatusOK, "welcome", v)
 		return nil
 	}
@@ -179,7 +187,7 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	v := s.view(w, r, "Your flakes", data{"Flakes": flakes.Flakes, "Total": flakes.Total, "Filter": q, "Jobs": jobs.Jobs, "Groups": wizards("", nil), "Index": index})
+	v := s.view(w, r, "Your flakes", data{"Flakes": flakes.Flakes, "Total": flakes.Total, "Filter": q, "Jobs": jobs.Jobs, "Starts": starts, "Groups": wizards("", nil), "Index": index})
 	v.Live = now
 	s.page(w, http.StatusOK, "home", v)
 	return nil
@@ -286,7 +294,7 @@ func (s *Server) newPage(w http.ResponseWriter, r *http.Request) error {
 	if err := needUser(r); err != nil {
 		return err
 	}
-	v := s.view(w, r, "What do you want to make?", data{"Groups": wizards("", nil), "Channels": known.Channels(), "Channel": known.DefaultChannel()})
+	v := s.view(w, r, "What do you want to make?", data{"Starts": starts, "Groups": wizards("", nil), "Channels": known.Channels(), "Channel": known.DefaultChannel()})
 	v.Nav = "new"
 	s.page(w, http.StatusOK, "new", v)
 	return nil

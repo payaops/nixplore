@@ -21,7 +21,7 @@
 <header class="header">
   <a class="logo" href="/" aria-label="nixplore"><img src="/static/icon.svg" alt=""><span>nixplore</span></a>
   <nav class="nav" aria-label="Main">
-    {{if .Me}}<a href="/new"{{if eq .Nav "new"}} aria-current="page"{{end}}>New</a>{{end}}
+    <a class="start" href="/new"{{if eq .Nav "new"}} aria-current="page"{{end}}>{{icon "sparkle"}} Wizard</a>
     <a href="/packages"{{if eq .Nav "packages"}} aria-current="page"{{end}}>Packages</a>
     <a href="/options"{{if eq .Nav "options"}} aria-current="page"{{end}}>Options</a>
     <a href="/hardware"{{if eq .Nav "hardware"}} aria-current="page"{{end}}>Hardware</a>

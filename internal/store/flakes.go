@@ -115,7 +115,7 @@ func (s *Store) Flakes(ctx context.Context, q FlakeFilter) ([]*Flake, int, error
 		add("f.owner_id = ?", q.Owner)
 	}
 	if !q.All {
-		add("(f.visibility = 'public' OR f.owner_id = ?)", q.Viewer)
+		add("(f.visibility = 'public' AND EXISTS(SELECT 1 FROM releases WHERE flake_id = f.id) OR f.owner_id = ?)", q.Viewer)
 	}
 	for _, w := range strings.Fields(q.Query) {
 		p := like(w)
@@ -150,7 +150,7 @@ func (s *Store) Tags(ctx context.Context) (map[string]int, error) {
 		err := r.Scan(&tag, &n)
 		out[tag] = n
 		return n, err
-	}, "SELECT t.value, count(*) FROM flakes f, json_each(f.doc, '$.tags') t WHERE f.visibility = 'public' GROUP BY t.value")
+	}, "SELECT t.value, count(*) FROM flakes f, json_each(f.doc, '$.tags') t WHERE f.visibility = 'public' AND EXISTS(SELECT 1 FROM releases WHERE flake_id = f.id) GROUP BY t.value")
 	return out, err
 }
 
