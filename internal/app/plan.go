@@ -31,6 +31,9 @@ type Plan struct {
 	System  string     `json:"system" jsonschema:"platform, such as x86_64-linux"`
 	Notes   []string   `json:"notes,omitempty" jsonschema:"what to know or fix before"`
 	Ways    []Way      `json:"ways"`
+	Best    string     `json:"recommended,omitempty" jsonschema:"id of the way that takes the least effort in this situation"`
+	Why     string     `json:"why,omitempty" jsonschema:"why it is recommended"`
+	Save    bool       `json:"release_first,omitempty" jsonschema:"the recommended way installs releases, so create a release with the latest changes first"`
 	Disks   []PlanDisk `json:"disks,omitempty" jsonschema:"disks of the layout, for the parameter disks of the deploy operation"`
 }
 
@@ -176,7 +179,21 @@ func (a *App) PlanDeployment(ctx context.Context, in PlanRequest) (*Plan, error)
 	}
 	w := ways{a: a, ctx: ctx, f: f, doc: doc, u: u, ref: ref, base: base, older: older, draft: tag == "draft" && unsaved(f), mine: mine, canBuild: ActorFrom(ctx).Allowed(store.BuildScope) && mine && a.canNix()}
 	p.Ways = w.list()
+	p.Best, p.Why = w.recommend()
+	if i := slices.IndexFunc(p.Ways, func(x Way) bool { return x.ID == p.Best }); i >= 0 {
+		p.Save = mine && w.draft && p.Ways[i].Method == ""
+	}
 	return p, nil
+}
+
+// Recommended is the way that takes the least effort, or nil.
+func (p *Plan) Recommended() *Way {
+	for i := range p.Ways {
+		if p.Ways[i].ID == p.Best {
+			return &p.Ways[i]
+		}
+	}
+	return nil
 }
 
 type ways struct {
@@ -189,7 +206,98 @@ type ways struct {
 	older          string // the release, when it is not the latest one
 	draft          bool   // the current state, which differs from the latest release
 	mine, canBuild bool
+	here           *deploy.Facts // this computer, when nixplore may change it
 	out            []Way
+}
+
+// recommend picks the way that takes the least effort and still leaves the
+// person with something that works. The other ways stay available.
+func (w *ways) recommend() (id, why string) {
+	usable := func(id string) bool {
+		return slices.ContainsFunc(w.out, func(x Way) bool { return x.ID == id && x.Blocked == "" })
+	}
+	does := func(id string) bool { // nixplore does it, not only commands to copy
+		return slices.ContainsFunc(w.out, func(x Way) bool { return x.ID == id && x.Blocked == "" && x.Method != "" })
+	}
+	first := func(ids ...string) string {
+		for _, id := range ids {
+			if usable(id) {
+				return id
+			}
+		}
+		return ""
+	}
+	switch w.u.Kind {
+	case model.NixOS:
+		if gen.ImageOnly(w.u) {
+			return first("image"), "This configuration is made for an image, so build it and start it from there."
+		}
+		// Another configuration on this computer would lock people out, so the
+		// names have to be the same.
+		if does("this-machine") && w.here != nil && w.here.Host == hostName(w.u) {
+			return "this-machine", "This computer has the name of the configuration, " + w.here.Host + ". One click builds and activates it, and you can go back at any time."
+		}
+		if w.u.Disk == nil {
+			if w.loopback() && does("ssh") {
+				return "ssh", "The configuration keeps the disks as they are, so it is for a machine that runs NixOS already. nixplore does everything over SSH and goes back by itself when the machine cannot be reached afterwards."
+			}
+			return first("command", "ssh"), "The configuration keeps the disks as they are, so it is for a machine that runs NixOS already. One command there does everything."
+		}
+		if does("erase") && (w.loopback() || !graphical(w.u)) {
+			return "erase", "The machine can run any Linux, or the NixOS installer from a USB stick as explained below. nixplore installs everything over SSH, and you confirm which disk is erased."
+		}
+		return first("live-system", "erase"), "Start the new machine from a USB stick and run one command. The script finds the hardware, asks which disk to use and installs everything."
+	case model.Home, model.Darwin, model.SystemManager:
+		if does("this-machine") {
+			return "this-machine", "It fits the computer you are using right now. One click builds and activates it, and the old state stays available."
+		}
+		if w.loopback() && does("ssh") {
+			return "ssh", "nixplore connects to the machine, installs Nix if it is missing and activates everything."
+		}
+		return first("system", "command", "ssh"), "One command on the machine does everything. It installs Nix if it is missing and asks before it changes something."
+	case model.Shell, model.Package:
+		id := "open"
+		if w.u.Kind == model.Package {
+			id = "run"
+		}
+		if w.mine && (w.f.Releases == 0 || w.f.Visibility == store.Private) { // others cannot download it
+			return first("command", id), "One command is enough, also on a computer without Nix. It needs no access token and no release."
+		}
+		return first(id, "command"), "One command is enough on a computer with Nix, and nothing is installed permanently."
+	case model.Module:
+		return first("import"), "A module is a part of other configurations, so import it there."
+	}
+	return "", ""
+}
+
+// loopback reports whether only this computer can reach the server.
+func (w *ways) loopback() bool {
+	u, err := url.Parse(w.base)
+	return err == nil && slices.Contains([]string{"localhost", "127.0.0.1", "::1"}, u.Hostname())
+}
+
+// hostName is the name of the machine that a system is for.
+func hostName(u *model.Unit) string {
+	name := u.Name
+	if o := u.Option("networking.hostName"); o != nil {
+		json.Unmarshal(o.Value, &name)
+	}
+	return name
+}
+
+// graphical reports whether people sit in front of a system.
+func graphical(u *model.Unit) bool {
+	return slices.ContainsFunc(u.Options, func(o model.Option) bool {
+		if string(o.Value) != "true" {
+			return false
+		}
+		for _, p := range []string{"services.desktopManager.", "services.xserver.", "services.displayManager.", "programs.hyprland.", "programs.niri.", "programs.sway."} {
+			if strings.HasPrefix(o.Path, p) {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func (w *ways) add(x Way) {
@@ -211,7 +319,7 @@ func shellWord(s string) string {
 
 // script is the command that downloads and runs the install script.
 func (w *ways) script(options string) []PlanStep {
-	if w.f.Visibility == store.Private && w.mine {
+	if w.mine && (w.f.Visibility == store.Private || w.f.Releases == 0) {
 		if w.draft {
 			return []PlanStep{{Text: "The flake is private, so the machine needs an install link. Links install releases: create a release with the changes first, then make a link for it."}}
 		}
@@ -219,7 +327,7 @@ func (w *ways) script(options string) []PlanStep {
 		if w.older != "" {
 			cmd += " --release " + w.older
 		}
-		return []PlanStep{{Text: "The flake is private, so make an install link. It contains the command to run on the machine. Only this machine can use it, and it expires after a day.", Command: cmd}}
+		return []PlanStep{{Text: "Make an install link and run its command on the machine. Whoever knows the link can use it, so keep it to yourself. It expires after a day.", Command: cmd}}
 	}
 	address := w.base + "/install/" + w.u.Ref()
 	if w.older != "" {
@@ -254,6 +362,7 @@ func (w *ways) list() []Way {
 		}
 		if local {
 			if f, err := thisMachine(w.ctx); err == nil && f.NixOS && !f.Installer {
+				w.here = f
 				w.add(Way{ID: "this-machine", Title: "This computer", When: "This computer runs NixOS and should use the configuration.", Method: ThisMachine, Needs: sudo(f), Steps: []PlanStep{
 					{"Build and activate the configuration.", cmd}, {"Go back to the configuration before, if something is wrong.", "sudo nixos-rebuild switch --rollback"}}})
 			}
@@ -262,12 +371,14 @@ func (w *ways) list() []Way {
 		w.add(Way{ID: "ssh", Title: "Another NixOS machine, over SSH", When: "The machine runs NixOS already and you can log in to it.", Method: OverSSH, Needs: []string{"host"}, Steps: []PlanStep{
 			{"nixplore builds the configuration, copies it over and activates it. When the machine cannot be reached afterwards, it returns to its old configuration by itself.", ""},
 			{"The same by hand, on a computer with Nix:", "nixos-rebuild switch --flake " + w.target() + " --target-host root@HOST"}}})
+		w.add(Way{ID: "command", Title: "One command on the machine", When: "The machine runs NixOS already and you sit in front of it.", Steps: append(w.script(""), PlanStep{"Or by hand:", cmd})})
 		live := Way{ID: "live-system", Title: "A new machine, with a USB stick", When: "The machine has no system yet, or one that can be deleted.", Erases: true, Steps: append([]PlanStep{
 			{"Download the minimal ISO image from https://nixos.org/download and write it to a USB stick.", "sudo dd if=nixos-minimal.iso of=/dev/sdX bs=4M status=progress oflag=sync"},
 			{"Start the machine from the stick and connect it to the network. A cable works on its own, for Wi-Fi run nmtui.", ""}}, w.script("")...)}
-		erase := Way{ID: "erase", Title: "Erase a Linux server and install NixOS, over SSH", When: "A rented server or another Linux machine that you can log in to as root. Everything on it will be deleted.", Method: Erase, Erases: true,
+		erase := Way{ID: "erase", Title: "Erase a machine and install NixOS, over SSH", When: "A rented server, or any machine that runs Linux or was started from a USB stick. Everything on it will be deleted.", Method: Erase, Erases: true,
 			Needs: []string{"host", "confirm"}, Steps: []PlanStep{
-				{"nixplore starts the NixOS installer on the machine without a USB stick, partitions the disks and installs the configuration.", ""},
+				{"Does the machine run no Linux yet? Write the minimal ISO image from https://nixos.org/download to a USB stick, start the machine from it, and connect it to the network. Then choose a password for root there and look up the address:", "sudo passwd root; ip -brief address"},
+				{"After you confirm, nixplore starts the NixOS installer if it does not run already, partitions the disks and installs the configuration.", ""},
 				{"The same by hand, on a computer with Nix:", "nix run nixpkgs#nixos-anywhere -- --flake " + w.target() + " --target-host root@HOST"}}}
 		if w.u.Disk == nil {
 			erase.Blocked = "The configuration does not say how to partition the disks. Choose a disk layout first."
@@ -318,7 +429,7 @@ func (w *ways) list() []Way {
 		w.add(Way{ID: "open", Title: "Open the shell", When: "You want the tools for a while. Nothing is installed permanently.", Steps: []PlanStep{{"Opens a shell with everything in it, exit leaves it again.", cmd}}})
 		w.add(Way{ID: "direnv", Title: "Open it by itself in a folder", When: "You want the tools whenever you work on a project. This needs direnv with nix-direnv.", Steps: []PlanStep{
 			{"Run this in the folder of the project.", "echo 'use flake " + strings.Trim(w.target(), "'") + "' > .envrc && direnv allow"}}})
-		w.add(Way{ID: "command", Title: "On a machine without Nix", When: "The script installs Nix first.", Steps: w.script("")})
+		w.add(Way{ID: "command", Title: "One command on any machine", When: "With or without Nix. The script installs Nix when it is missing.", Steps: w.script("")})
 	case model.Package:
 		w.add(Way{ID: "run", Title: "Run it once", When: "You want to try the package.", Steps: []PlanStep{{"Builds and starts it, nothing is installed permanently.", cmd}}})
 		install := Way{ID: "this-machine", Title: "Install it for your account", When: "You want to use the package from the terminal.", Steps: []PlanStep{
@@ -331,7 +442,7 @@ func (w *ways) list() []Way {
 		w.add(Way{ID: "input", Title: "Use it in another flake", When: "You have a flake with systems, homes or shells.", Steps: []PlanStep{
 			{"Add this flake as an input.", "inputs." + inputName(w.doc.Name) + ".url = \"" + w.ref + "\";"},
 			{"Use the package in a list of packages.", "inputs." + inputName(w.doc.Name) + ".packages.${pkgs.stdenv.hostPlatform.system}." + quoteAttr(w.u.Name)}}})
-		w.add(Way{ID: "command", Title: "On a machine without Nix", When: "The script installs Nix first.", Steps: w.script("")})
+		w.add(Way{ID: "command", Title: "One command on any machine", When: "With or without Nix. The script installs Nix when it is missing.", Steps: w.script("")})
 	case model.Module:
 		name := inputName(w.doc.Name)
 		steps := []PlanStep{{"Add this flake as an input of the other flake.", "inputs." + name + ".url = \"" + w.ref + "\";"},
@@ -388,7 +499,7 @@ func (w *ways) images() {
 		x.Steps = append(x.Steps, PlanStep{im.Title + ": " + im.Summary + ".", "nix build " + shellWord(w.ref+"#"+w.u.Name+"-"+id)})
 	}
 	if len(formats) == 0 {
-		x.Steps = append(x.Steps, PlanStep{"nixplore builds it in any of the supported formats, see get_reference with the topic images.", "nixplore image " + w.f.Doc.Name + " iso " + w.u.Ref()})
+		x.Steps = append(x.Steps, PlanStep{"nixplore builds an installer, a disk for a virtual machine or cloud, or another format.", "nixplore image " + w.f.Doc.Name + " iso " + w.u.Ref()})
 	}
 	w.add(x)
 }

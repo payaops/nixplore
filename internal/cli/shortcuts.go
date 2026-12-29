@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -425,8 +426,29 @@ func (c *cli) guided(ctx context.Context, id string) error {
 	if err := c.print(out); err != nil {
 		return err
 	}
-	c.printf("\nLook at the code with: nixplore code %s\nCheck it with:         nixplore validate %s\nUse it with:           nixplore deploy plan %s %s\n",
-		flake, flake, flake, out.(*app.RunWizardResult).Unit)
+	unit := out.(*app.RunWizardResult).Unit
+	c.printf("\nLook at the code with: nixplore code %s\nCheck it with:         nixplore validate %s\n", flake, flake)
+	if err := c.easiest(ctx, flake, unit); err != nil {
+		c.printf("Use it with:           nixplore deploy plan %s %s\n", flake, unit)
+	}
+	return nil
+}
+
+// easiest shows the way to use a configuration that takes the least effort.
+func (c *cli) easiest(ctx context.Context, flake, unit string) error {
+	out, err := c.call(ctx, app.Lookup("plan_deployment"), map[string]any{"flake": flake, "unit": unit, "release": "draft"})
+	if err != nil {
+		return err
+	}
+	p, ok := out.(*app.Plan)
+	if !ok || p.Recommended() == nil {
+		return errors.New("no way is recommended")
+	}
+	best := *p
+	best.Ways, best.Notes = []app.Way{*p.Recommended()}, nil
+	c.printf("\n")
+	c.plan(&best)
+	c.printf("\nAll other ways: nixplore deploy plan %s %s\n", flake, unit)
 	return nil
 }
 

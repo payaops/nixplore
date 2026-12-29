@@ -14,6 +14,7 @@ import (
 
 	"nixplore/internal/app"
 	"nixplore/internal/model"
+	"nixplore/internal/nix"
 	"nixplore/internal/store"
 	"nixplore/internal/wizard"
 )
@@ -363,7 +364,9 @@ func TestWizardForms(t *testing.T) {
 			t.Parallel()
 			b := s.browser().key()
 			b.t = t
-			to := b.wizard(id, flake, given).is(200).Header.Get("HX-Push-Url")
+			// It ends with the easiest way to use the result, before all others.
+			done := b.wizard(id, flake, given).is(200).has("The easiest way to use it")
+			to := done.Header.Get("HX-Push-Url")
 			if !strings.HasPrefix(to, "/"+me+"/"+flake+"/") {
 				t.Fatalf("it ends at %q", to)
 			}
@@ -529,4 +532,40 @@ func TestDeployVersions(t *testing.T) {
 	visitor := s.browser()
 	visitor.get(at + "/nixos/box").is(404)
 	visitor.get(at).is(200).has("Use default")
+}
+
+// A page that was left open installs what it showed, also after a newer release.
+func TestDeployPinned(t *testing.T) {
+	s := start(t, false)
+	s.call("create_flake", `{"name":"x","units":[{"kind":"nixos","name":"box","detect_hardware":true,"options":[{"path":"boot.loader.systemd-boot.enable","value":true}]}]}`)
+	at := "/" + app.ActorFrom(s.ctx).User.Name + "/x/deploy/nixos/box"
+	release := func() {
+		t.Helper()
+		j, err := s.app.CreateRelease(s.ctx, app.ReleaseRequest{Flake: "x"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v, err := s.app.GetJob(s.ctx, app.JobRequest{ID: j.ID, Wait: 60}); err != nil || v.Status != store.Succeeded {
+			t.Fatalf("release: %v %+v", err, v)
+		}
+	}
+	b := s.browser().key()
+	shows := func(path, want string) {
+		t.Helper()
+		p := b.get(path).is(200).has(`/do/image"><input type="hidden" name="unit" value="nixos/box"><input type="hidden" name="release" value="` + want + `"`)
+		if s.app.Nix.Available() {
+			if got := p.form("form-ssh").Get("release"); got != want {
+				t.Errorf("%s installs %q, want %s", path, got, want)
+			}
+		}
+	}
+	shows(at, "draft")
+	release()
+	shows(at, "v1")
+	s.call("edit_flake", `{"flake":"x","changes":[{"do":"add_packages","names":["git"]}]}`)
+	release()
+	s.app.Nix = &nix.Nix{Bin: "/nowhere/nix"} // the forms are for servers with Nix
+	shows(at, "v2")
+	shows(at+"?release=v1", "v1")
+	shows(at+"?release=draft", "draft")
 }

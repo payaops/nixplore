@@ -87,7 +87,7 @@ func TestFlakes(t *testing.T) {
 	flake := must[*Flake](t)
 	doc := &model.Flake{Name: "one", Description: "100% mine", Tags: []string{"Server"}, Units: []*model.Unit{{Kind: model.NixOS, Name: "web"}}}
 	f := flake(s.CreateFlake(ctx, a.ID, doc, "", Private, "k1", "", "Created"))
-	flake(s.CreateFlake(ctx, b.ID, &model.Flake{Name: "one"}, "", Public, "k2", "a/one", "Forked"))
+	shared := flake(s.CreateFlake(ctx, b.ID, &model.Flake{Name: "one"}, "", Public, "k2", "a/one", "Forked"))
 	if _, err := s.CreateFlake(ctx, a.ID, &model.Flake{Name: "ONE"}, "", Private, "k3", "", ""); !errors.Is(err, ErrExists) {
 		t.Errorf("name taken: %v", err)
 	}
@@ -102,6 +102,14 @@ func TestFlakes(t *testing.T) {
 		}
 		return n
 	}
+	// Others only see a public flake once it has a release.
+	if n := count(FlakeFilter{}); n != 0 {
+		t.Errorf("visitors see %d flakes without a release", n)
+	}
+	if n := count(FlakeFilter{Viewer: b.ID}); n != 1 {
+		t.Errorf("the owner sees %d flakes", n)
+	}
+	must[Release](t)(s.CreateRelease(ctx, shared.ID, Release{Rev: 1, Level: "vet"}, func(int) (string, error) { return "c", nil }))
 	for i, c := range []struct {
 		q    FlakeFilter
 		want int

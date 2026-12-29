@@ -1,14 +1,17 @@
 {{define "main"}}
 {{if and (not .Data.Flakes) (not .Data.Filter)}}
-  <div class="hero small-hero"><h1>What do you want to make?</h1><p class="lead">Answer a few questions and get working Nix code. You can change every detail afterwards.</p></div>
+  <div class="hero small-hero"><h1>What do you want to do?</h1><p class="lead">A wizard asks a few questions and writes the Nix code for you. Nothing is installed before you say so, and you can change every detail afterwards.</p></div>
   {{template "index-note" .Data.Index}}
-  {{range .Data.Groups}}<h2 class="mt mb-sm">{{.Title}}</h2><div class="grid">{{range .Cards}}{{template "wizard-card" .}}{{end}}</div>{{end}}
+  {{template "start-here" dict "Cards" .Data.Starts "To" ""}}
+  <h2 class="mt-lg">All wizards</h2>
+  {{range .Data.Groups}}<h3 class="mt mb-sm">{{.Title}}</h3><div class="grid">{{range .Cards}}{{template "wizard-card" .}}{{end}}</div>{{end}}
   <p class="mt muted">Do you have a configuration already? <a href="/new#import">Import it</a>. Or <a href="/new#empty">start with an empty flake</a>.</p>
 {{else}}
 <h1 class="unseen">Your flakes</h1>
 <div class="cols side">
   <section>
     {{template "index-note" .Data.Index}}
+    {{if and (not .Data.Filter) (lt (len .Data.Flakes) 4)}}<a class="card start mb" href="/new"><span class="row">{{icon "sparkle" "big"}} Make something with the wizard</span><span class="muted">A system, your own settings, tools for a project or a server. It asks a few questions and writes the code.</span><span class="go">Start {{icon "arrow-right"}}</span></a>{{end}}
     <form class="row mb" action="/"><input class="grow" type="search" name="q" value="{{.Data.Filter}}" placeholder="Find a flake" aria-label="Find a flake"><a class="btn primary" href="/new">{{icon "plus"}} New</a></form>
     {{if .Data.Flakes}}<div class="box">{{range .Data.Flakes}}{{template "flake-row" .}}{{end}}</div>
     {{else}}{{template "blank" dict "icon" "search" "title" "No flake matches" "text" "Names, descriptions, categories and units are searched."}}{{end}}

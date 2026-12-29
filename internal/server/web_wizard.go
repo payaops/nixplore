@@ -16,6 +16,7 @@ import (
 	"nixplore/internal/known"
 	"nixplore/internal/model"
 	"nixplore/internal/secret"
+	"nixplore/internal/store"
 	"nixplore/internal/vet"
 	"nixplore/internal/wizard"
 )
@@ -160,6 +161,7 @@ type wizardPage struct {
 	Summary  []line
 	Failed   map[string]string // step to what is wrong with it
 	Done     *app.RunWizardResult
+	Use      data // how to use the result, for deploy-way
 }
 
 // line is an answer in the summary.
@@ -565,7 +567,12 @@ func (s *Server) wizardForm(w http.ResponseWriter, r *http.Request) error {
 		}
 		s.drafts.drop(d.ID)
 		p := &wizardPage{WizardView: &app.WizardView{WizardSummary: app.WizardSummary{ID: wiz.ID, Title: wiz.Title}}, Icon: wiz.Icon, D: d, Done: res}
-		w.Header().Set("HX-Push-Url", "/"+res.Flake+"/"+res.Unit)
+		// The page Deploy shows the same advice, so a reload loses nothing.
+		at := "/" + res.Flake + "/deploy/" + res.Unit + "?release=draft"
+		if p.Use, err = s.howToUse(r, res); err != nil {
+			return err
+		}
+		w.Header().Set("HX-Push-Url", at)
 		w.Header().Set("HX-Reswap", fromTop)
 		s.showWizard(w, r, p)
 		return nil
@@ -581,6 +588,22 @@ func (s *Server) wizardForm(w http.ResponseWriter, r *http.Request) error {
 	}
 	s.showWizard(w, r, p)
 	return nil
+}
+
+// howToUse collects what the end of a wizard says about using the result.
+func (s *Server) howToUse(r *http.Request, res *app.RunWizardResult) (data, error) {
+	plan, err := run[*app.Plan](s, r, "plan_deployment", app.PlanRequest{Flake: res.Flake, Unit: res.Unit, Release: "draft"})
+	if err != nil {
+		return nil, err
+	}
+	who := app.ActorFrom(r.Context())
+	f, err := run[*app.FlakeView](s, r, "get_flake", app.FlakeRef{Flake: res.Flake})
+	if err != nil {
+		return nil, err
+	}
+	kind, _, _ := strings.Cut(plan.Unit, "/")
+	d := data{"P": plan, "At": "/" + res.Flake + "/deploy/" + plan.Unit, "Release": "draft", "Pinned": plan.Release, "Images": known.Images, "Open": plan.Best, "Kind": model.Kind(kind), "Apart": s.app.Builds != nil}
+	return data{"D": d, "F": &flakePage{FlakeView: f, Base: "/" + res.Flake, LoggedIn: true, Local: who.Local}, "Way": plan.Recommended(), "Can": who.Allowed(store.BuildScope)}, nil
 }
 
 func (s *Server) showWizard(w http.ResponseWriter, r *http.Request, p *wizardPage) {

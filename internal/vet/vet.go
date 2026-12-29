@@ -46,7 +46,26 @@ type Finding struct {
 type Fix struct {
 	Title   string         `json:"title"`
 	Changes []model.Change `json:"changes"`
+	// Clear fixes repair a slip and decide nothing for the person: no ports, no
+	// terms, no boot loader, and nothing is removed.
+	Clear bool `json:"clear,omitempty" jsonschema:"repairs a slip without deciding anything; fix_flake applies only these"`
 }
+
+// ClearFix returns the fix that needs no decision, or nil.
+func (f Finding) ClearFix() *Fix {
+	if f.Severity == Info {
+		return nil
+	}
+	for i := range f.Fixes {
+		if f.Fixes[i].Clear {
+			return &f.Fixes[i]
+		}
+	}
+	return nil
+}
+
+// Key tells findings of a flake apart.
+func (f Finding) Key() string { return f.Code + "\x00" + f.Unit + "\x00" + f.Where }
 
 // Errors counts the findings that prevent the flake from working.
 func Errors(fs []Finding) int {
@@ -95,14 +114,63 @@ func Run(ctx context.Context, cat *catalog.Catalog, f *model.Flake) []Finding {
 }
 
 func (c *checker) add(f Finding) {
-	key := f.Code + "\x00" + f.Unit + "\x00" + f.Where
+	key := f.Key()
 	if !c.seen[key] {
 		c.seen[key] = true
 		c.out = append(c.out, f)
 	}
 }
 
-func change(title string, changes ...model.Change) Fix { return Fix{title, changes} }
+func change(title string, changes ...model.Change) Fix { return Fix{Title: title, Changes: changes} }
+
+// slip is a change that needs no decision, see Fix.Clear.
+func slip(title string, changes ...model.Change) Fix {
+	return Fix{Title: title, Changes: changes, Clear: true}
+}
+
+// meant finds the name that somebody misspelt: the only one that differs in
+// very few letters. It returns -1 when that is a guess.
+func meant(name string, similar []string) int {
+	best, at, tie := min(2, len(name)/4)+1, -1, false
+	for i, s := range similar {
+		switch d := distance(name, s); {
+		case d < best:
+			best, at, tie = d, i, false
+		case d == best && at >= 0:
+			tie = true
+		}
+	}
+	if tie {
+		return -1
+	}
+	return at
+}
+
+// distance counts the letters to insert, remove, replace or swap.
+func distance(a, b string) int {
+	x, y := []rune(a), []rune(b)
+	d := make([][]int, len(x)+1)
+	for i := range d {
+		d[i] = make([]int, len(y)+1)
+		d[i][0] = i
+	}
+	for j := range d[0] {
+		d[0][j] = j
+	}
+	for i := 1; i <= len(x); i++ {
+		for j := 1; j <= len(y); j++ {
+			cost := 1
+			if x[i-1] == y[j-1] {
+				cost = 0
+			}
+			d[i][j] = min(d[i-1][j]+1, d[i][j-1]+1, d[i-1][j-1]+cost)
+			if i > 1 && j > 1 && x[i-1] == y[j-2] && x[i-2] == y[j-1] {
+				d[i][j] = min(d[i][j], d[i-2][j-2]+1)
+			}
+		}
+	}
+	return d[len(x)][len(y)]
+}
 
 func patch(do, unit string, fields map[string]any) model.Change {
 	data, _ := json.Marshal(fields)
@@ -132,7 +200,7 @@ func (c *checker) flake() {
 		if ok && k.Release != "" && strings.HasPrefix(in.URL, k.URL) && in.URL != k.URLFor(effectiveChannel(f)) {
 			c.add(Finding{Severity: Warning, Code: "input-release", Where: in.Name,
 				Message: fmt.Sprintf("Input %s does not match %s, which often leads to errors about missing options.", in.Name, effectiveChannel(f)),
-				Fixes: []Fix{change("Use "+k.URLFor(effectiveChannel(f)),
+				Fixes: []Fix{slip("Use "+k.URLFor(effectiveChannel(f)),
 					model.Change{Do: "add_input", Name: in.Name, URL: k.URLFor(effectiveChannel(f)), Follows: k.Follows})}})
 		}
 	}
@@ -357,8 +425,12 @@ func (c *checker) unknownPackage(u *model.Unit, name, release string) {
 		f.Severity, f.Message = Warning, fmt.Sprintf("%s is not in the package index of %s.", name, label(release))
 	}
 	remove := model.Change{Do: "remove_packages", Unit: u.Ref(), Names: []string{name}}
-	for _, s := range c.cat.SimilarPackages(c.ctx, release, name, 3) {
-		f.Fixes = append(f.Fixes, change("Replace with "+s, remove, model.Change{Do: "add_packages", Unit: u.Ref(), Names: []string{s}}))
+	similar := c.cat.SimilarPackages(c.ctx, release, name, 3)
+	sure := meant(name, similar)
+	for i, s := range similar {
+		fix := change("Replace with "+s, remove, model.Change{Do: "add_packages", Unit: u.Ref(), Names: []string{s}})
+		fix.Clear = i == sure
+		f.Fixes = append(f.Fixes, fix)
 	}
 	if !slices.Contains(u.Packages, name) {
 		f.Fixes = nil // listed elsewhere, such as the libraries of a shell
@@ -468,7 +540,7 @@ func (c *checker) option(u *model.Unit, x *catalog.Index, path string, value jso
 					if !ok {
 						on = value
 					}
-					f.Fixes = []Fix{change("Set "+enable, model.Change{Do: "unset_option", Unit: u.Ref(), Path: path},
+					f.Fixes = []Fix{slip("Set "+enable, model.Change{Do: "unset_option", Unit: u.Ref(), Path: path},
 						model.Change{Do: "set_option", Unit: u.Ref(), Path: enable, Value: on})}
 				}
 			}
@@ -483,7 +555,7 @@ func (c *checker) option(u *model.Unit, x *catalog.Index, path string, value jso
 		f := Finding{Severity: Error, Code: "option-type", Unit: u.Ref(), Where: path,
 			Message: fmt.Sprintf("%s %s. Type: %s.", path, why, m.Option.Type)}
 		if better, ok := t.Convert(value); ok {
-			f.Fixes = append(f.Fixes, change("Use "+shown(better), model.Change{Do: "set_option", Unit: u.Ref(), Path: path, Value: better}))
+			f.Fixes = append(f.Fixes, slip("Use "+shown(better), model.Change{Do: "set_option", Unit: u.Ref(), Path: path, Value: better}))
 		}
 		c.add(f)
 		return
@@ -518,7 +590,7 @@ func (c *checker) unknownOption(u *model.Unit, x *catalog.Index, path string, va
 		if !imported && !builtin {
 			c.add(Finding{Severity: Error, Code: "option-module", Unit: u.Ref(), Where: path,
 				Message: fmt.Sprintf("%s comes from %s, which is not imported.", path, k.Title),
-				Fixes:   []Fix{change("Import "+k.Title, model.Change{Do: "add_imports", Unit: u.Ref(), Names: []string{k.Name}})}})
+				Fixes:   []Fix{slip("Import "+k.Title, model.Change{Do: "add_imports", Unit: u.Ref(), Names: []string{k.Name}})}})
 		}
 		return
 	}
@@ -545,10 +617,17 @@ func (c *checker) unknownOption(u *model.Unit, x *catalog.Index, path string, va
 		Message: fmt.Sprintf("%s has no option %s in %s.", catalog.SourceTitle(kind), path, label(x.Release()))}
 	if top {
 		unset := model.Change{Do: "unset_option", Unit: u.Ref(), Path: path}
+		var similar []string
 		for _, s := range x.SimilarOptions(c.ctx, path, 3) {
 			if s = fillNames(s, segments); s != "" {
-				f.Fixes = append(f.Fixes, change("Use "+s, unset, model.Change{Do: "set_option", Unit: u.Ref(), Path: s, Value: value}))
+				similar = append(similar, s)
 			}
+		}
+		sure := meant(path, similar)
+		for i, s := range similar {
+			fix := change("Use "+s, unset, model.Change{Do: "set_option", Unit: u.Ref(), Path: s, Value: value})
+			fix.Clear = i == sure && u.Option(s) == nil // never overwrite what is set already
+			f.Fixes = append(f.Fixes, fix)
 		}
 		f.Fixes = append(f.Fixes, change("Remove it", unset))
 	}

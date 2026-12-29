@@ -134,9 +134,14 @@
     if (input.dataset?.query) event.detail.parameters[input.dataset.query] = input.value;
   });
   // Enter in a search field picks the first result instead of sending the form.
+  // When that one was added before, Enter does nothing, so that it never adds
+  // something that only sounds similar.
   // When the results are still on their way, it waits for them.
   const searches = ".picker input[type=search]";
-  const first = (input) => input.closest(".picker").querySelector(".results button")?.click();
+  const first = (input) => {
+    const result = input.closest(".picker").querySelector(".results")?.firstElementChild;
+    (result?.matches("button") ? result : result?.querySelector("button"))?.click();
+  };
   on("keydown", searches, (input, event) => {
     if (event.key !== "Enter") return;
     event.preventDefault();

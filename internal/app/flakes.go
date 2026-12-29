@@ -110,16 +110,42 @@ func (a *App) Find(ctx context.Context, ref string) (*store.Flake, error) {
 		}
 		return nil, problem(NotFound, "%s", msg)
 	}
-	if !mine && f.Releases > 0 && f.Rev != f.ReleaseRev {
-		r, err := a.Store.Release(ctx, f.ID, 0)
-		if err != nil {
-			return nil, err
+	if !mine {
+		if f.Releases == 0 {
+			return nil, problem(NotFound, "%s has no release yet. Others can see it after its owner has created the first one", ref)
 		}
-		if f.Doc, err = a.released(ctx, f, r); err != nil {
+		if err := a.asReleased(ctx, f); err != nil {
 			return nil, err
 		}
 	}
 	return f, nil
+}
+
+// asReleased replaces what is being worked on by the latest release.
+func (a *App) asReleased(ctx context.Context, f *store.Flake) error {
+	if f.Rev == f.ReleaseRev {
+		return nil
+	}
+	r, err := a.Store.Release(ctx, f.ID, 0)
+	if err != nil {
+		return err
+	}
+	f.Doc, err = a.released(ctx, f, r)
+	return err
+}
+
+// published prepares public flakes for a list that others see.
+func (a *App) published(ctx context.Context, l []*store.Flake) ([]FlakeSummary, error) {
+	out := []FlakeSummary{}
+	for _, f := range l {
+		if !ActorFrom(ctx).owns(f) {
+			if err := a.asReleased(ctx, f); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, summarize(f))
+	}
+	return out, nil
 }
 
 func (x Actor) owns(f *store.Flake) bool { return x.User != nil && x.User.ID == f.OwnerID }
@@ -166,10 +192,11 @@ func (a *App) ListFlakes(ctx context.Context, in ListRequest) (FlakeList, error)
 		q.Owner, q.All = x.User.ID, true
 	}
 	l, n, err := a.Store.Flakes(ctx, q)
-	out := FlakeList{Total: n, Flakes: []FlakeSummary{}}
-	for _, f := range l {
-		out.Flakes = append(out.Flakes, summarize(f))
+	if err != nil {
+		return FlakeList{Flakes: []FlakeSummary{}}, err
 	}
+	out := FlakeList{Total: n}
+	out.Flakes, err = a.published(ctx, l)
 	return out, err
 }
 
@@ -853,6 +880,7 @@ type ShareRequest struct {
 	Flake      string           `json:"flake" jsonschema:"name of the flake"`
 	Visibility store.Visibility `json:"visibility" jsonschema:"private: only you; unlisted: everybody with the secret link; public: everybody"`
 	NewLink    bool             `json:"new_link,omitempty" jsonschema:"replace the secret link, the old one stops working"`
+	Passwords  bool             `json:"accept_passwords,omitempty" jsonschema:"share although others can then read passwords or their hashes; ask the person first"`
 }
 
 // ShareResult tells how others get the flake.
@@ -870,6 +898,16 @@ func (a *App) ShareFlake(ctx context.Context, in ShareRequest) (*ShareResult, er
 	}
 	if !slices.Contains(store.Visibilities, in.Visibility) {
 		return nil, problem(Invalid, "visibility must be private, unlisted or public")
+	}
+	if wider := slices.Index(store.Visibilities, in.Visibility) > slices.Index(store.Visibilities, f.Visibility); wider && !in.Passwords {
+		l, err := a.Exposed(ctx, f)
+		if err != nil {
+			return nil, err
+		}
+		if len(l) > 0 {
+			return nil, &Problem{Code: Invalid, Fields: map[string]string{"accept_passwords": "required"},
+				Message: "others could read these passwords or their hashes: " + strings.Join(l, ", ") + ". Remove them first, or confirm that you want to share them (accept_passwords)"}
+		}
 	}
 	key := f.ShareKey
 	if in.NewLink {

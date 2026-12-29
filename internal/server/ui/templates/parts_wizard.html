@@ -55,10 +55,13 @@
   <div class="box mt"><div class="box-head"><h3>Your answers</h3></div><dl class="facts box-body">{{range .Summary}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}</dl></div>
   <div class="row mt"><button class="btn" name="go" value="back">Back</button><button class="btn primary" name="go" value="finish">{{if .D.Unit}}Add it to {{.D.Unit}}{{else}}Create it{{end}}</button></div>{{end}}
 
-{{define "wizard-done"}}{{$r := .Done}}<div class="done-page stack">
-  <div class="hero small-hero">{{icon "check-circle-fill" "success" "huge"}}<h1>{{if .D.Unit}}Added to {{$r.Unit}}{{else}}{{.Title}} is configured{{end}}</h1><p class="lead">The code is in <a href="/{{$r.Flake}}">{{$r.Flake}}</a>. Nothing is installed yet.</p>
-    <p class="row wrap center-row"><a class="btn primary" href="/{{$r.Flake}}/{{$r.Unit}}">{{icon "sliders"}} Look at it and change details</a><a class="btn" href="/{{$r.Flake}}/checks">{{icon "checklist"}} Check it</a><a class="btn" href="/{{$r.Flake}}/deploy/{{$r.Unit}}">{{icon "rocket"}} Try or install it</a></p></div>
-  {{if $r.New}}<div class="box"><div class="box-head"><h2>Worth a look</h2></div>{{template "findings" dict "Base" (print "/" $r.Flake) "Findings" $r.New "Editable" true "Unit" $r.Unit "Back" (print "/" $r.Flake "/" $r.Unit)}}</div>{{end}}
-  {{if $r.Next}}<div class="box"><div class="box-head"><h2>What to do next</h2></div><div class="box-body markdown"><ul>{{range $r.Next}}<li>{{md .}}</li>{{end}}</ul></div></div>{{end}}
+{{define "wizard-done"}}{{$r := .Done}}{{$use := .Use}}{{$plan := $use.D.P}}{{$at := $use.D.At}}<div class="done-page stack">
+  <div class="hero small-hero">{{icon "check-circle-fill" "success" "huge"}}<h1>{{if .D.Unit}}Added to {{$r.Unit}}{{else}}{{.Title}} is configured{{end}}</h1><p class="lead">The code is in <a href="/{{$r.Flake}}">{{$r.Flake}}</a>. Nothing is installed yet.</p></div>
+  {{if $r.New}}<div class="box"><div class="box-head"><h2>Worth a look first</h2></div>{{template "findings" dict "Base" (print "/" $r.Flake) "Findings" $r.New "Editable" true "Unit" $r.Unit "Back" (print "/" $r.Flake "/" $r.Unit)}}</div>{{end}}
+  {{if $use.Way}}<h2>The easiest way to use it</h2>{{template "deploy-way" $use}}{{end}}
+  {{if $r.Next}}<div class="box"><div class="box-head"><h2>Good to know for this configuration</h2></div><div class="box-body markdown"><ul>{{range $r.Next}}<li>{{md .}}</li>{{end}}</ul></div></div>{{end}}
   {{if $r.Notes}}<div class="box"><div class="box-head"><h2>Notes</h2></div><div class="box-body markdown"><ul>{{range $r.Notes}}<li>{{md .}}</li>{{end}}</ul></div></div>{{end}}
+  {{if gt (len $plan.Ways) 1}}<div class="box"><div class="box-head"><h2>Or in another situation</h2></div>
+    {{range $plan.Ways}}{{if ne .ID $plan.Best}}<a class="box-row link plain" href="{{$at}}?release=draft&amp;way={{.ID}}#way-{{.ID}}"><div class="grow"><b>{{.Title}}</b>{{if .Erases}} <span class="label red">deletes data</span>{{end}}<div class="muted small">{{.When}}</div></div>{{icon "chevron-right" "muted"}}</a>{{end}}{{end}}</div>{{end}}
+  <p class="row wrap"><a class="btn" href="/{{$r.Flake}}/{{$r.Unit}}">{{icon "sliders"}} Change details</a><a class="btn" href="/{{$r.Flake}}/checks">{{icon "checklist"}} Check it with Nix</a></p>
 </div>{{end}}

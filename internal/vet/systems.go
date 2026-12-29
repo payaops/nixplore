@@ -113,7 +113,7 @@ func (c *checker) stateVersion(u *model.Unit, path string) {
 	if release := known.Release(effectiveChannel(c.f)); v != "" && v > release {
 		c.add(Finding{Severity: Error, Code: "state-version", Unit: u.Ref(), Where: path,
 			Message: fmt.Sprintf("%s is %s, but %s is only at %s.", path, v, effectiveChannel(c.f), release),
-			Fixes:   []Fix{change("Use "+release, set(u, path, release))}})
+			Fixes:   []Fix{slip("Use "+release, set(u, path, release))}})
 	}
 }
 

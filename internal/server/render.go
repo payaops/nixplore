@@ -31,6 +31,7 @@ import (
 	"nixplore/internal/secret"
 	"nixplore/internal/store"
 	"nixplore/internal/strict"
+	"nixplore/internal/vet"
 )
 
 //go:embed ui
@@ -419,8 +420,18 @@ var helpers = template.FuncMap{
 	"list": func(x ...string) []string { return x },
 	"json": func(v any) (string, error) { b, err := json.Marshal(v); return string(b), err },
 	"join": func(l []string, sep string) string { return strings.Join(l, sep) },
-	"has":  func(l []string, s string) bool { return slices.Contains(l, s) },
-	"add":  func(a, b int) int { return a + b },
+	// slips lists what the automatic repair is going to do.
+	"slips": func(l []vet.Finding) []string {
+		var out []string
+		for _, x := range l {
+			if fix := x.ClearFix(); fix != nil {
+				out = append(out, strings.TrimSpace(x.Unit+" "+x.Where)+": "+fix.Title)
+			}
+		}
+		return out
+	},
+	"has": func(l []string, s string) bool { return slices.Contains(l, s) },
+	"add": func(a, b int) int { return a + b },
 	"one": func(s string) string { // the first sentence, without markup
 		s = role.ReplaceAllString(strings.TrimSpace(s), "`")
 		if i := strings.Index(s, "\n\n"); i >= 0 {

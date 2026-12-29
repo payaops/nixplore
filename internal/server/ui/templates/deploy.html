@@ -14,7 +14,8 @@
 <div class="stack">
   <div class="title"><h2 class="row">{{icon (iconOf $p.Unit)}} Use {{base $p.Unit}}</h2><span class="label{{if ne $p.Release "draft"}} green{{end}}">{{icon "tag"}} {{if eq $p.Release "draft"}}current state{{else}}{{$p.Release}}{{end}}</span></div>
   {{if $p.Notes}}<div class="flash">{{icon "info"}}<ul class="grow notes">{{range $p.Notes}}<li class="markdown">{{md .}}</li>{{end}}</ul></div>{{end}}
-  {{range $p.Ways}}{{template "deploy-way" dict "Way" . "D" $d "F" $f "Can" ($.Can "build")}}{{else}}<div class="blank">{{icon "info" "big"}}<h3>Nothing to do here</h3><p class="muted">This is used by other units of the flake.</p></div>{{end}}
+  {{with $p.Recommended}}{{template "deploy-way" dict "Way" . "D" $d "F" $f "Can" ($.Can "build")}}{{if gt (len $p.Ways) 1}}<h3>Other ways</h3>{{end}}{{end}}
+  {{range $p.Ways}}{{if ne .ID $p.Best}}{{template "deploy-way" dict "Way" . "D" $d "F" $f "Can" ($.Can "build")}}{{end}}{{else}}<div class="blank">{{icon "info" "big"}}<h3>Nothing to do here</h3><p class="muted">This is used by other units of the flake.</p></div>{{end}}
   {{if $d.Links}}<div class="box" id="link"><div class="box-head">{{icon "link"}}<h2 class="grow">Install link for one machine</h2></div>
     {{if $d.NoLinks}}<div class="box-body"><p class="muted">Install links use releases. <a href="{{$f.Base}}/releases#new">Create a release</a> with the changes first, or choose the latest release as the version.</p></div>
     {{else}}<form class="box-body" hx-post="{{$d.At}}/link" hx-target="#new-link" hx-swap="innerHTML" hx-disabled-elt="find button">
