@@ -22,3 +22,6 @@
 
 {{/* diff: colored lines */}}
 {{define "diff"}}<div class="diff">{{range .}}<div class="{{.Kind}}">{{if eq .Kind "file"}}{{icon "file-code"}} {{end}}{{.Text}}</div>{{end}}</div>{{end}}
+
+{{/* give-back: Base, Path of a file that the user took over */}}
+{{define "give-back"}}<form method="post" action="{{.Base}}/do/file-remove" hx-confirm="Let nixplore write {{.Path}} again, from the settings? Your version of it goes away. The history still has it."><input type="hidden" name="path" value="{{.Path}}"><input type="hidden" name="back" value="{{.Base}}/code/{{.Path}}"><button class="btn sm">{{icon "history"}} Give it back to nixplore</button></form>{{end}}

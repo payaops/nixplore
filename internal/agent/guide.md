@@ -2,7 +2,8 @@
 
 nixplore keeps Nix configurations as structured data and generates the Nix code
 from it. You change the data; the code, the flake inputs and the lock file
-follow. Do not edit the generated files, they are overwritten.
+follow. You can also edit the generated code with `edit_file`: it is read back
+into the data. Files that you change anywhere else are overwritten.
 
 ## Terms
 
@@ -74,6 +75,25 @@ An edit is a JSON list. `unit` may be left out when the flake has one unit.
 - There are also `remove_packages`, `remove_imports`, `add_overlays`,
   `remove_overlays`, `delete_file`, `add_unit`, `remove_unit`, `rename_unit` and
   `remove_input`.
+
+## Editing code
+
+`edit_file` saves the complete text of a file in the repository, for example
+`hosts/web/default.nix` or `flake.nix`. In a generated file, options, packages,
+imports, overlays, the description and the inputs become settings again. The
+layout is not kept.
+
+When the code says more than settings can, such as `let … in` or a computed
+import, nothing is saved and `unread` in the error lists the lines. Prefer one of
+these:
+
+1. Put that code into a file of its own with `write_file` and the unit `flake`,
+   and import it with `add_imports` and `./modules/name.nix`.
+2. Save with `"as": "own"`. nixplore stops writing the file, and changes to the
+   settings behind it have no effect. The change `delete_file` for the unit
+   `flake` gives the file back. Ask the person before you do this.
+
+When only comments have no place, `"as": "settings"` saves without them.
 
 ## Waiting
 

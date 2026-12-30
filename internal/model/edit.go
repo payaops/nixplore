@@ -24,6 +24,7 @@ type Change struct {
 	Content    string          `json:"content,omitempty" jsonschema:"write_file: file contents, only text; use upload_file for others"`
 	Blob       string          `json:"blob,omitempty" jsonschema:"write_file: SHA-256 of contents that are part of one of your flakes, instead of content"`
 	Executable bool            `json:"executable,omitempty" jsonschema:"write_file: set the executable bit"`
+	Replaces   bool            `json:"replaces,omitempty" jsonschema:"write_file with unit \"flake\": take the place of a file that nixplore generates; the settings behind it have no effect until delete_file gives it back. edit_file is easier"`
 	Name       string          `json:"name,omitempty" jsonschema:"add_input, remove_input: input name. rename_unit: new name"`
 	URL        string          `json:"url,omitempty" jsonschema:"add_input: flake reference, may be left out for well-known projects"`
 	Follows    []string        `json:"follows,omitempty" jsonschema:"add_input: inputs that should reuse ours, usually nixpkgs"`
@@ -65,7 +66,16 @@ func (f *Flake) Apply(changes []Change) (*Flake, []string, error) {
 	next := f.Clone()
 	var log []string
 	for i, c := range changes {
+		dirs := map[*Unit]string{}
+		if slices.Contains([]string{"rename_unit", "patch_unit", "remove_unit"}, c.Do) {
+			for _, u := range next.Units {
+				dirs[u] = u.Dir()
+			}
+		}
 		done, err := next.apply(c)
+		if err == nil {
+			next.follow(dirs)
+		}
 		if err != nil {
 			if len(changes) > 1 {
 				return nil, nil, Invalid("change %d (%s): %v", i+1, c.Do, err)
@@ -78,6 +88,28 @@ func (f *Flake) Apply(changes []Change) (*Flake, []string, error) {
 		return nil, nil, err
 	}
 	return next, log, nil
+}
+
+// follow moves the files that replace generated ones when the folder of their
+// unit has changed, and removes them together with it.
+func (f *Flake) follow(dirs map[*Unit]string) {
+	for u, old := range dirs {
+		now := ""
+		if slices.Contains(f.Units, u) {
+			now = u.Dir()
+		}
+		if now == old {
+			continue
+		}
+		f.Files = slices.DeleteFunc(f.Files, func(x File) bool {
+			return now == "" && x.Replaces && strings.HasPrefix(x.Path, old+"/")
+		})
+		for i, x := range f.Files {
+			if rest, ok := strings.CutPrefix(x.Path, old+"/"); ok && x.Replaces {
+				f.Files[i].Path = now + "/" + rest
+			}
+		}
+	}
 }
 
 func (f *Flake) apply(c Change) (string, error) {
@@ -181,6 +213,7 @@ func (f *Flake) apply(c Change) (string, error) {
 		if !u.Kind.HasOptions() {
 			return "", fmt.Errorf("a %s cannot install files, use unit \"flake\" to add one to the repository", u.Kind)
 		}
+		c.Replaces = false
 		verb := writeFile(&u.Files, c)
 		return fmt.Sprintf("%s: %s file %s", u.Ref(), verb, c.Path), nil
 	case "delete_file":
@@ -228,12 +261,17 @@ func (f *Flake) repoFile(c Change) (string, error) {
 		if strings.HasSuffix(c.Path, "/") {
 			p += "/"
 		}
+		back := f.Own(p) != nil
 		if !deleteFile(&f.Files, p) {
 			return "", fmt.Errorf("no file %s", p)
+		}
+		if back {
+			return "nixplore writes " + p + " again", nil
 		}
 		return "Removed file " + p, nil
 	}
 	c.Path = p
+	c.Replaces = c.Replaces || f.Own(p) != nil
 	if writeFile(&f.Files, c) == "changed" {
 		return "Changed file " + p, nil
 	}
@@ -241,7 +279,7 @@ func (f *Flake) repoFile(c Change) (string, error) {
 }
 
 func writeFile(files *[]File, c Change) string {
-	next := File{Path: c.Path, Content: c.Content, Executable: c.Executable, Blob: c.Blob}
+	next := File{Path: c.Path, Content: c.Content, Executable: c.Executable, Blob: c.Blob, Replaces: c.Replaces}
 	for i := range *files {
 		if (*files)[i].Path == c.Path {
 			(*files)[i] = next

@@ -129,6 +129,9 @@ type File struct {
 	// are not text or too large.
 	Blob string `json:"blob,omitempty" jsonschema:"SHA-256 of contents that were uploaded; content is empty then"`
 	Size int64  `json:"size,omitempty" jsonschema:"size of uploaded contents in bytes"`
+	// Replaces is set for a file in the repository that takes the place of the
+	// one nixplore would write there.
+	Replaces bool `json:"replaces,omitempty" jsonschema:"file in the repository that takes the place of the one nixplore generates"`
 }
 
 // Blobs calls visit for every file whose contents were uploaded. visit may
@@ -315,6 +318,62 @@ func (f *Flake) Refs() []string {
 // disk layout or by its hardware configuration.
 func (u *Unit) HasRoot() bool {
 	return u.Disk != nil || strings.Contains(u.HardwareConfig, `fileSystems."/"`)
+}
+
+// Own finds a file of the user that takes the place of a generated one.
+func (f *Flake) Own(path string) *File {
+	for i := range f.Files {
+		if f.Files[i].Path == path && f.Files[i].Replaces {
+			return &f.Files[i]
+		}
+	}
+	return nil
+}
+
+// OwnCode finds the file with which the user replaced the settings of a unit.
+func (f *Flake) OwnCode(u *Unit) *File { return f.Own(u.Main()) }
+
+// Dir is the directory that holds a unit's files.
+func (u *Unit) Dir() string {
+	name := SafePath(u.Name)
+	switch u.Kind {
+	case NixOS:
+		return "hosts/" + name
+	case Darwin:
+		return "darwin/" + name
+	case SystemManager:
+		return "systems/" + name
+	case Home:
+		return "home/" + name
+	case Shell:
+		return "shells/" + name
+	case Package:
+		return "packages/" + name
+	case Module:
+		return "modules/" + string(u.OptionKind()) + "/" + name
+	}
+	return string(u.Kind) + "/" + name
+}
+
+// Main is the file with the code of a unit.
+func (u *Unit) Main() string {
+	if u.Kind == Package {
+		return u.Dir() + "/package.nix"
+	}
+	return u.Dir() + "/default.nix"
+}
+
+// SafePath maps a name to characters that are legal in a Nix path literal.
+func SafePath(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-', r == '+', r == '/':
+			return r
+		case r == '@':
+			return '-'
+		}
+		return '_'
+	}, s)
 }
 
 // Ref is the unambiguous kind/name reference of a unit.
@@ -521,3 +580,9 @@ func CleanPath(p string) (string, error) {
 	}
 	return c, nil
 }
+
+// ValidPackage reports whether s names a package, as attribute or input#name.
+func ValidPackage(s string) bool { return checkPackage(s) == nil }
+
+// ValidImport reports whether s names a module of an input.
+func ValidImport(s string) bool { return refPattern.MatchString(s) }

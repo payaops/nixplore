@@ -435,7 +435,7 @@ func (a *App) EditFlake(ctx context.Context, in EditRequest) (*EditResult, error
 	}
 	out, err := a.save(ctx, f, next, strings.Join(done, "; "), in.DryRun)
 	if out != nil {
-		out.Done = done
+		out.Done = append(done, idle(next, in.Changes)...)
 	}
 	return out, err
 }

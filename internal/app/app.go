@@ -18,6 +18,7 @@ import (
 	"nixplore/internal/catalog"
 	"nixplore/internal/cloud"
 	"nixplore/internal/forge"
+	"nixplore/internal/gen"
 	"nixplore/internal/hosting"
 	"nixplore/internal/jobs"
 	"nixplore/internal/mail"
@@ -264,6 +265,7 @@ type Problem struct {
 	Explanation *nix.Explanation  `json:"explanation,omitempty" jsonschema:"what an error of Nix means and how to fix it"`
 	Unit        string            `json:"unit,omitempty"`
 	Changes     any               `json:"changes,omitempty" jsonschema:"changes that would solve the problem"`
+	Unread      []gen.Unread      `json:"unread,omitempty" jsonschema:"what an edited file has that settings cannot hold"`
 }
 
 func (p *Problem) Error() string { return p.Message }

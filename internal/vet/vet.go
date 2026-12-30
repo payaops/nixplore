@@ -92,6 +92,14 @@ func Run(ctx context.Context, cat *catalog.Catalog, f *model.Flake) []Finding {
 	c := &checker{ctx: ctx, cat: cat, f: f, seen: map[string]bool{}}
 	c.flake()
 	for _, u := range f.Units {
+		if own := f.OwnCode(u); own != nil {
+			// The settings have no effect, but they are still part of the repository.
+			c.secrets(u)
+			c.add(Finding{Severity: Info, Code: "own-code", Unit: u.Ref(), Where: own.Path, Message: fmt.Sprintf("You write %s yourself, so the packages and options of this unit have no effect.", own.Path),
+				Fixes: []Fix{change("Let nixplore write it again, from the settings", model.Change{Do: "delete_file", Unit: "flake", Path: own.Path})}})
+			c.imported(u, own)
+			continue
+		}
 		c.packages(u)
 		if u.Kind.HasOptions() {
 			c.files(u)
@@ -219,8 +227,36 @@ func (c *checker) flake() {
 			}
 		}
 	}
+	if own := f.Own("flake.nix"); own != nil {
+		for _, u := range f.Units {
+			embedded := u.Kind == model.Home && slices.ContainsFunc(f.Units, func(x *model.Unit) bool { return slices.Contains(x.Homes, u.Name) })
+			if !embedded && !strings.Contains(own.Content, "./"+u.Dir()) {
+				c.add(Finding{Severity: Warning, Code: "not-in-flake", Unit: u.Ref(), Where: own.Path,
+					Message: fmt.Sprintf("You write flake.nix yourself, and it does not use ./%s. Without that, %s is not part of the flake.", u.Dir(), u.Ref())})
+			}
+		}
+	}
 	if len(f.Units) == 0 {
 		c.add(Finding{Severity: Info, Code: "empty", Message: "This flake has no contents yet. Add a system, a shell or a package."})
+	}
+}
+
+// imported looks for files that nixplore still writes for a unit, but that the
+// user's own code does not use.
+func (c *checker) imported(u *model.Unit, own *model.File) {
+	missing := func(name, what, add string) {
+		// Another file of the user may import it as well.
+		if slices.ContainsFunc(c.f.Files, func(x model.File) bool { return strings.Contains(x.Content, name) }) {
+			return
+		}
+		c.add(Finding{Severity: Warning, Code: "not-imported", Unit: u.Ref(), Where: own.Path,
+			Message: fmt.Sprintf("You write %s yourself, and it does not import ./%s, so %s has no effect. Add %s to its imports.", own.Path, name, what, add)})
+	}
+	if u.Disk != nil {
+		missing("disko.nix", "the disk layout", "./disko.nix and inputs.disko.nixosModules.disko")
+	}
+	if u.DetectHardware || u.HardwareConfig != "" {
+		missing("hardware-configuration.nix", "the detected hardware", "./hardware-configuration.nix")
 	}
 }
 

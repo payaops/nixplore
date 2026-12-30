@@ -13,6 +13,10 @@
   <div class="grow stack-sm">
     <p class="strong">{{upper .Message}}</p>
     {{template "problem-details" .}}
+    {{if .Unread}}<ul>{{range .Unread}}<li>{{if .Line}}<b>Line {{.Line}}:</b> {{end}}{{upper .Text}}</li>{{end}}</ul>
+    <p>Change these places and save again, or:</p>
+    <div class="row wrap">{{if commentsOnly .Unread}}<button type="submit" class="btn sm" form="code-form" name="as" value="settings">Save without these comments</button>{{end}}<button type="submit" class="btn sm" form="code-form" name="as" value="own">Keep the file as I wrote it</button></div>
+    <p class="muted small">If you keep it, nixplore stops writing this file. The forms for it have no effect until you give the file back.</p>{{end}}
   </div>
   <button type="button" class="btn quiet icon-only sm" data-close aria-label="Close">{{icon "x"}}</button>
 </div>{{end}}

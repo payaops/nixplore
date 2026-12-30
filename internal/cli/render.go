@@ -275,6 +275,8 @@ func (c *cli) print(v any) error {
 		}
 		c.findings(v.New)
 		c.problems(v.Flake, v.Problems, len(v.New))
+	case *app.CodeResult:
+		return c.print(v.EditResult)
 	case *app.UploadResult:
 		c.notes(v.Notes)
 		return c.print(v.EditResult)
