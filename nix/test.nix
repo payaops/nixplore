@@ -83,14 +83,17 @@
         client.succeed("nixplore add tools hello")
         assert "hello" in client.succeed("nixplore code tools shells/default/default.nix")
         client.succeed("nixplore share tools public")
+        # Others see nothing before the first release.
+        client.fail("curl -fsS http://server:7474/ada/tools")
+        client.succeed("nixplore release create tools --until code")
         client.succeed("curl -fsS http://server:7474/ada/tools | grep tools >/dev/null")
 
     with subtest("use an uploaded file and a module of another flake"):
         client.succeed("head -c 5000 /dev/urandom > logo.png")
         client.succeed("nixplore file upload tools logo.png --path assets/logo.png")
-        client.succeed("curl -fsS 'http://server:7474/ada/tools/code/assets/logo.png?raw=1' | cmp - logo.png")
         client.succeed("nixplore unit add tools module desk --target nixos")
         client.succeed("nixplore release create tools --until code")
+        client.succeed("curl -fsS 'http://server:7474/ada/tools/code/assets/logo.png?raw=1' | cmp - logo.png")
         client.succeed("nixplore wizard run server web --create")
         client.succeed("nixplore module add web tools#desk")
         assert "inputs.tools.nixosModules.desk" in client.succeed("nixplore code web hosts/server/default.nix")

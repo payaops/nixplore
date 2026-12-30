@@ -27,6 +27,7 @@ import (
 
 	"nixplore/internal/app"
 	"nixplore/internal/catalog"
+	"nixplore/internal/gen"
 	"nixplore/internal/model"
 	"nixplore/internal/secret"
 	"nixplore/internal/store"
@@ -446,6 +447,9 @@ var helpers = template.FuncMap{
 		return s
 	},
 	"upper": app.Sentence,
+	"commentsOnly": func(l []gen.Unread) bool {
+		return !slices.ContainsFunc(l, func(u gen.Unread) bool { return !u.Comment })
+	},
 	"plural": func(n int, one, many string) string {
 		if n == 1 {
 			return "1 " + one

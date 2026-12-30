@@ -334,8 +334,8 @@ func TestServeOptions(t *testing.T) {
 func TestTexts(t *testing.T) {
 	root := (&cli{}).root()
 	// Words that follow the name in sentences.
-	prose := strings.Fields(`access adds and are as assumes at before builds can cannot checks connects could creates did do does downloads fetches fills finds first for found from generates gets has in installs is it keeps knows
-		looks made make makes may module needs never offers on once only over partitions pushes puts repositories runs server sets should shows signs starts still stops supports that the to touches uses waits was web will with work works would writes`)
+	prose := strings.Fields(`access adds always and are as assumes at before builds can cannot checks connects could creates did do does downloads fetches fills finds first for found from generates gets has in installs is it keeps knows lays
+		looks made make makes may module needs never offers on once only over partitions pushes puts reads repositories runs server sets should shows signs starts still stops supports that the to touches uses waits was web will with work works would write writes`)
 	command := regexp.MustCompile("\\bnixplore ([a-z][a-z-]*)([^`\"<\\n\\\\')]*)")
 	seen := 0
 	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {

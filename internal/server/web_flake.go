@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -270,11 +271,13 @@ func (s *Server) code(w http.ResponseWriter, r *http.Request) error {
 		d["Folder"] = dir
 	}
 	if current {
-		if own, ok := ownFile(f.Doc, want); ok {
-			d["Own"], d["Editing"], d["Was"] = true, r.FormValue("edit") != "" && own.Blob == "", fingerprint(own)
-		} else {
+		own, ok := ownFile(f.Doc, want)
+		if !ok {
 			d["Source"] = source(f, want)
 		}
+		can := file.Blob == "" && want != "flake.lock" // Nix writes that one
+		d["Own"], d["Taken"], d["CanEdit"] = ok, own.Replaces, can
+		d["Editing"], d["Was"] = r.FormValue("edit") != "" && can, fingerprint(model.File(file))
 	}
 	s.flakeView(w, r, "code", path.Base(want)+" · "+f.Ref(), f, d)
 	return nil
@@ -370,6 +373,9 @@ func (s *Server) writeFile(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if gen.Generated(f.Doc, at) {
+		return s.writeCode(w, r, f, at)
+	}
 	now, exists := ownFile(f.Doc, at)
 	switch was := r.FormValue("was"); {
 	case was == newFile && exists:
@@ -394,6 +400,38 @@ func (s *Server) writeFile(w http.ResponseWriter, r *http.Request) error {
 	to := url.URL{Path: "/" + ref(r) + "/code/" + at}
 	if slices.ContainsFunc(res.New, func(x vet.Finding) bool { return x.Where == at }) {
 		to.RawQuery = "edit=1" // there is a mistake in it
+	}
+	return leave(w, r, to.String())
+}
+
+// writeCode saves a file that nixplore generates, or that the user has taken
+// over from it.
+func (s *Server) writeCode(w http.ResponseWriter, r *http.Request, f *app.FlakeView, at string) error {
+	files, err := run[*app.FilesResult](s, r, "get_files", app.FilesRequest{Flake: ref(r), Path: at})
+	if err != nil {
+		return err
+	}
+	switch was := r.FormValue("was"); {
+	case was == newFile:
+		return &app.Problem{Code: app.Conflict, Message: "nixplore writes a file " + at + " already. Choose another path, or open that file to change it"}
+	case was != "" && was != fingerprint(model.File(files.Files[0])):
+		return &app.Problem{Code: app.Conflict, Message: "somebody else changed " + at + " or its settings while you were editing it. Copy your text, open the file again and add your changes to the new version"}
+	}
+	res, err := run[*app.CodeResult](s, r, "edit_file", app.CodeRequest{Flake: ref(r), Path: at, Content: text(r, "content"), As: r.FormValue("as"), Rev: f.Rev})
+	if p := new(app.Problem); errors.As(err, &p) && len(p.Unread) > 0 {
+		x := *p // the page has buttons for what the message explains
+		x.Message = "the settings cannot hold everything in this file. Nothing was saved yet"
+		return &x
+	}
+	if err != nil {
+		return err
+	}
+	sayResult(w, res.EditResult)
+	to := url.URL{Path: "/" + res.Flake + "/code/" + at} // nixplore.json can change the name
+	if slices.ContainsFunc(res.New, func(x vet.Finding) bool { return x.Where == at && x.Severity == vet.Error }) {
+		to.RawQuery = "edit=1"
+	} else if files, err := run[*app.FilesResult](s, r, "get_files", app.FilesRequest{Flake: res.Flake, Path: at}); err != nil || len(files.Files) == 0 {
+		to.Path = "/" + res.Flake + "/code" // the change removed or renamed it
 	}
 	return leave(w, r, to.String())
 }

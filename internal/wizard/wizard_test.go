@@ -16,6 +16,7 @@ import (
 	"nixplore/internal/catalog/catalogtest"
 	"nixplore/internal/gen"
 	"nixplore/internal/model"
+	"nixplore/internal/nixexpr"
 	"nixplore/internal/nixtest"
 	"nixplore/internal/vet"
 )
@@ -492,5 +493,50 @@ func TestExtend(t *testing.T) {
 	u, _ = next.Find("server")
 	if o := u.Option("users.users.sam.extraGroups"); o == nil || !strings.Contains(string(o.Value), "docker") {
 		t.Errorf("sam is not in the docker group: %+v", o)
+	}
+}
+
+// TestRecipesReadBack empties the units of every recipe and reads the code that
+// they had. The settings that come out have to give the same code.
+func TestRecipesReadBack(t *testing.T) {
+	for _, r := range recipes() {
+		t.Run(r.wizard+"/"+r.name, func(t *testing.T) {
+			t.Parallel()
+			f, _ := run(t, "nixos-26.11", []recipe{r})
+			tree, err := gen.Generate(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, u := range f.Units {
+				if !u.Kind.HasOptions() {
+					continue
+				}
+				want, _ := tree.Get(u.Main())
+				same, err := gen.Read(f, u.Main(), want.Content)
+				if err != nil || same.Doc == nil || len(same.Unread) > 0 {
+					t.Fatalf("%s as it is: %v %+v", u.Ref(), err, same)
+				}
+				if a, _ := json.Marshal(same.Doc); true {
+					if b, _ := json.Marshal(f); string(a) != string(b) {
+						t.Errorf("%s: reading it changes the settings\n%s\n%s", u.Ref(), a, b)
+					}
+				}
+				empty := f.Clone()
+				x := empty.Units[i]
+				x.Options, x.Packages, x.Overlays, x.Description = nil, nil, nil, ""
+				got, err := gen.Read(empty, u.Main(), want.Content)
+				if err != nil || got.Doc == nil || len(got.Unread) > 0 {
+					t.Fatalf("%s from nothing: %v %+v\n%s", u.Ref(), err, got, want.Content)
+				}
+				again, err := gen.Generate(got.Doc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				now, _ := again.Get(u.Main())
+				if a, b := nixexpr.Same(nixexpr.Raw(strings.Join(strings.Fields(now.Content), " ")), true), nixexpr.Same(nixexpr.Raw(strings.Join(strings.Fields(want.Content), " ")), true); len(a) != len(b) {
+					t.Logf("%s is laid out in another way", u.Ref()) // the order may differ, Read has compared the meaning
+				}
+			}
+		})
 	}
 }

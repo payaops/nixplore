@@ -11,8 +11,8 @@ One Go program without generated code and without a JavaScript build.
 | --- | --- |
 | `cmd/nixplore` | main function |
 | `internal/model` | a flake as data: units, options, disks; changes and their validation |
-| `internal/gen` | writes the Nix code, the README and the manifest of a flake |
-| `internal/nixexpr` | prints, formats and checks Nix expressions |
+| `internal/gen` | writes the Nix code, the README and the manifest of a flake; `read.go` turns edited code back into settings |
+| `internal/nixexpr` | prints, formats, checks and reads Nix expressions |
 | `internal/catalog` | search index: packages, options and hardware profiles, in SQLite |
 | `internal/known` | hand-written knowledge: channels, inputs, images, builders |
 | `internal/vet` | finds mistakes without Nix, with fixes |
@@ -46,6 +46,9 @@ One Go program without generated code and without a JavaScript build.
 - Pages follow changes made elsewhere: `s.live()` in `internal/server/web_live.go`
   notes what a page shows, before the page is loaded, and `app.js` draws it again.
   Requests that wait for news go through `a.hold()`, which limits them.
+- Whatever the generator writes, `gen.Read` has to read back. It never guesses: it
+  generates the file again and compares. `TestRecipesReadBack` does this for every
+  recipe.
 - The code of a flake is not trusted: whatever runs Nix on it goes through the
   pipeline, `p.nix()` in `internal/app`, and never through `a.Nix`.
 - Nothing that costs money happens before the person confirmed the price.

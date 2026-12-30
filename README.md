@@ -17,6 +17,9 @@ flake from them, which you can read, publish and use without nixplore.
 - **Write** your own Nix modules and other files in the browser, in an editor with
   colours and line numbers that points out mistakes when you save. Upload
   pictures, archives and other files that are not text.
+- **Edit the generated code** as well: nixplore reads your changes back into the
+  settings, so forms and code stay in step. What settings cannot express stays
+  as you wrote it, in a file that nixplore does not touch any more.
 - **Reuse** modules and packages of your other flakes, and of public ones on the
   same server, with one click.
 - **Check** everything on several levels: mistakes that can be seen at once,

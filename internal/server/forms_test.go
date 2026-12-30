@@ -422,8 +422,8 @@ func testEditor(b *browser, all string) {
 		}
 		return m[1]
 	}
-	b.get(all+"/code").has("New file", "nixplore writes this file").hasNot("?edit=1")
-	b.get(all + "/code/hosts/box/default.nix?edit=1").is(200).has("page of nixos/box").hasNot(`name="was"`)
+	b.get(all+"/code").has("New file", "nixplore writes this file", "?edit=1")
+	b.get(all + "/code/hosts/box/default.nix").is(200).has("page of nixos/box").hasNot(`name="was"`)
 	b.get(all + "/code?release=draft").is(200)
 	fresh := was(b.get(all + "/code?new=1").is(200).has(`value="nixos/box"`))
 	module := []string{"path", "./modules/my.nix", "content", "{ }:\r\n{ }", "was", fresh, "import", "nixos/box"}
@@ -441,6 +441,68 @@ func testEditor(b *browser, all string) {
 	b.post(all+"/do/file", "path", "modules/my.nix", "content", "{ }", "was", first).is(409).has("omebody removed")
 	b.post(all+"/do/file-remove", "path", "other.txt", "back", all+"/settings#files").is(200).has("Everything as JSON")
 	b.part("POST", all+"/nixos/box", "do", "import-remove", "name", "./modules/my.nix").is(200)
+}
+
+// TestEditGenerated changes files that nixplore writes, on the Code page.
+func TestEditGenerated(t *testing.T) {
+	s := start(t, false)
+	s.call("create_flake", `{"name":"web","units":[{"kind":"nixos","name":"box","detect_hardware":true,"packages":["git"],"options":[{"path":"services.nginx.enable","value":true}]}]}`)
+	b := s.browser().key()
+	all := "/" + app.ActorFrom(s.ctx).User.Name + "/web"
+	const file = "hosts/box/default.nix"
+	unit := func() *model.Unit { return s.call("get_flake", `{"flake":"web"}`).(*app.FlakeView).Doc.Units[0] }
+	open := func(edit string) (was, text string) {
+		t.Helper()
+		p := b.get(all + "/code/" + file + "?edit=1").is(200).has(edit)
+		m := regexp.MustCompile(`(?s)name="was" value="([^"]+)".*<textarea[^>]*>\n(.*?)</textarea>`).FindStringSubmatch(p.Body)
+		if m == nil {
+			t.Fatal("no editor")
+		}
+		return m[1], html.UnescapeString(m[2])
+	}
+	save := func(was, text string, more ...string) *page {
+		t.Helper()
+		return b.post(all+"/do/file", append([]string{"path", file, "was", was, "content", strings.ReplaceAll(text, "\n", "\r\n")}, more...)...)
+	}
+
+	was, code := open("reads your changes back")
+	next := strings.Replace(code, "nginx.enable = true", "nginx.enable = false", 1)
+	save(was, next).is(200).has("set services.nginx.enable", "nixplore writes this file")
+	if u := unit(); string(u.Option("services.nginx.enable").Value) != "false" {
+		t.Errorf("%+v", u)
+	}
+	save(was, code).is(409).has("omebody else changed")
+	save("new", code).is(409).has("already")
+	was, code = open("reads your changes back")
+	save(was, code).is(200).has("means the same as before")
+	save(was, "{ a = 1;").is(400).has("not valid Nix")
+
+	// Comments without a place are lost only when the person agrees.
+	loose := strings.TrimSuffix(code, "}\n") + "  # The end\n}\n"
+	save(was, loose).is(400).has("The end", "Save without these comments", "Keep the file as I wrote it")
+	save(was, loose, "as", "settings").is(200)
+	hard := strings.Replace(code, "\n{\n", "\nlet\n  on = true;\nin\n{\n", 1)
+	save(was, hard).is(400).has("defines names", "Keep the file as I wrote it").hasNot("Save without these comments").
+		// Without the type, htmx leaves out the value of a button outside its form.
+		has(`type="submit" class="btn sm" form="code-form" name="as" value="own"`)
+
+	save(was, hard, "as", "own").is(200).has("does not write "+file+" any more", "You write this file yourself", "Give it back to nixplore")
+	b.get(all+"/nixos/box").is(200).has("yourself", "Edit the code").hasNot(`id="packages"`, `id="options"`)
+	b.get(all + "/checks").is(200).has("have no effect")
+	was, code = open("You write this file yourself")
+	save(was, strings.Replace(code, "on = true", "on = false", 1)).is(200).has("Changed file "+file, "You write this file yourself")
+	if was, code = open("You write this file yourself"); !strings.Contains(code, "on = false") {
+		t.Error(code)
+	}
+	save(was, strings.Replace(next, "enable = false", "enable = true", 1), "as", "settings").is(200).has("nixplore writes this file")
+	if u := unit(); string(u.Option("services.nginx.enable").Value) != "true" {
+		t.Errorf("%+v", u)
+	}
+	was, code = open("reads your changes back")
+	save(was, code, "as", "own").is(200)
+	b.post(all+"/do/file-remove", "path", file, "back", all+"/code/"+file).is(200).has("writes "+file+" again", "nixplore writes this file")
+	b.get(all + "/code/flake.nix?edit=1").is(200).has(`name="was"`)
+	b.post(all+"/do/file", "path", "nixplore.json", "content", `{"schema":1,"flake":{"name":"other","units":[]}}`).is(200).has("/other/code")
 }
 
 func TestFlakeForms(t *testing.T) {

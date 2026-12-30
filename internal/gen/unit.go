@@ -251,8 +251,8 @@ func (g *generator) module(u *model.Unit) error {
 			return err
 		}
 	}
-	if len(u.Homes) > 0 {
-		if err := g.embedHomes(u, dir, leaf); err != nil {
+	for _, d := range g.homeDefaults(u) {
+		if err := leaf(d.Path, d.Value, ""); err != nil {
 			return err
 		}
 	}
@@ -337,80 +337,83 @@ func enableWrapper(u *model.Unit, set nx.Attrs) nx.Expr {
 	return nx.Let{Bindings: []nx.Binding{attr("cfg", nx.Raw("config."+nx.AttrPath(parts)))}, Body: out}
 }
 
-func (g *generator) embedHomes(u *model.Unit, dir string, leaf func(string, nx.Expr, string) error) error {
-	set := func(p string, v nx.Expr) error {
-		if u.Option(p) != nil {
-			return nil
+// homeDefaults lists what embeds home configurations in a system.
+func (g *generator) homeDefaults(u *model.Unit) []Derived {
+	if len(u.Homes) == 0 {
+		return nil
+	}
+	var out []Derived
+	set := func(p string, v nx.Expr, why string) {
+		if u.Option(p) == nil {
+			out = append(out, Derived{p, v, why})
 		}
-		return leaf(p, v, "")
 	}
-	if err := set("home-manager.useGlobalPkgs", nx.Bool(true)); err != nil {
-		return err
-	}
-	if err := set("home-manager.useUserPackages", nx.Bool(true)); err != nil {
-		return err
-	}
-	if err := set("home-manager.backupFileExtension", nx.Str("hm-backup")); err != nil {
-		return err
-	}
-	if err := set("home-manager.extraSpecialArgs", nx.Set(nx.Inherit("inputs"))); err != nil {
-		return err
-	}
+	const how = "how home configurations become part of the system"
+	set("home-manager.useGlobalPkgs", nx.Bool(true), how)
+	set("home-manager.useUserPackages", nx.Bool(true), how)
+	set("home-manager.backupFileExtension", nx.Str("hm-backup"), how)
+	set("home-manager.extraSpecialArgs", nx.Set(nx.Inherit("inputs")), how)
 	for _, h := range u.Homes {
 		home := g.Unit(model.Home, h)
-		rel, err := relative(dir, Dir(home))
-		if err != nil {
-			return err
+		if home == nil {
+			continue
 		}
-		if err := set("home-manager.users."+nx.AttrName(home.User()), nx.Path(rel)); err != nil {
-			return err
-		}
+		rel, _ := relative(Dir(u), Dir(home))
+		set("home-manager.users."+nx.AttrName(home.User()), nx.Path(rel), "the unit "+home.Ref()+" is part of this system")
 		if u.Kind == model.Darwin {
-			if err := set("users.users."+nx.AttrName(home.User())+".home", nx.Str("/Users/"+home.User())); err != nil {
-				return err
-			}
+			set("users.users."+nx.AttrName(home.User())+".home", nx.Str("/Users/"+home.User()), "the home configuration needs this account")
 		}
 	}
-	return nil
+	return out
+}
+
+// repoPaths are the places in the repository for the files of a unit.
+func repoPaths(u *model.Unit) []string {
+	var out []string
+	for _, f := range u.Files {
+		name := "files/" + safe(strings.TrimPrefix(strings.TrimPrefix(f.Path, "~/"), "/"))
+		at := name
+		for i := 2; slices.Contains(out, at); i++ {
+			at = fmt.Sprintf("%s-%d", name, i)
+		}
+		out = append(out, at)
+	}
+	return out
+}
+
+// fileOption is the option that installs a file, without its last part.
+func fileOption(target model.Kind, f model.File) string {
+	switch {
+	case target == model.Home:
+		return "home.file." + nx.Quote(strings.TrimPrefix(strings.TrimPrefix(f.Path, "~/"), "/"))
+	case strings.HasPrefix(f.Path, "/etc/"):
+		return "environment.etc." + nx.Quote(strings.TrimPrefix(f.Path, "/etc/"))
+	}
+	// Outside /etc, let systemd-tmpfiles link the file into place.
+	return "systemd.tmpfiles.settings.nixplore." + nx.Quote(f.Path) + `."L+"`
 }
 
 func (g *generator) unitFiles(u *model.Unit, dir string, target model.Kind, leaf func(string, nx.Expr, string) error) error {
-	taken := map[string]bool{}
-	for _, f := range u.Files {
-		rel := strings.TrimPrefix(strings.TrimPrefix(f.Path, "~/"), "/")
-		repo := "files/" + safe(rel)
-		for i := 2; taken[repo]; i++ {
-			repo = fmt.Sprintf("files/%s-%d", safe(rel), i)
-		}
-		taken[repo] = true
+	paths := repoPaths(u)
+	for i, f := range u.Files {
+		repo := paths[i]
 		content := f.Content
 		if content != "" && !strings.HasSuffix(content, "\n") {
 			content += "\n"
 		}
-		g.files[dir+"/"+repo] = File{dir + "/" + repo, content, f.Executable, f.Blob, f.Size}
+		g.files[dir+"/"+repo] = File{Path: dir + "/" + repo, Content: content, Executable: f.Executable, Blob: f.Blob, Size: f.Size}
 		src := nx.Path("./" + repo)
 
 		var err error
-		switch {
-		case target == model.Home:
-			set := nx.Set(attr("source", src))
-			if f.Executable {
-				set.Bindings = append(set.Bindings, attr("executable", nx.Bool(true)))
-				err = leaf("home.file."+nx.Quote(rel), set, "")
-			} else {
-				err = leaf("home.file."+nx.Quote(rel)+".source", src, "")
-			}
-		case strings.HasPrefix(f.Path, "/etc/"):
-			name := nx.Quote(strings.TrimPrefix(f.Path, "/etc/"))
-			if f.Executable && target != model.Darwin {
-				err = leaf("environment.etc."+name, nx.Set(attr("source", src), attr("mode", nx.Str("0755"))), "")
-			} else {
-				err = leaf("environment.etc."+name+".source", src, "")
-			}
+		switch option := fileOption(target, f); {
+		case strings.HasPrefix(option, "systemd."):
+			err = leaf(option+".argument", nx.Raw(`"${./`+repo+`}"`), "")
+		case f.Executable && target == model.Home:
+			err = leaf(option, nx.Set(attr("source", src), attr("executable", nx.Bool(true))), "")
+		case f.Executable && target != model.Darwin:
+			err = leaf(option, nx.Set(attr("source", src), attr("mode", nx.Str("0755"))), "")
 		default:
-			// Outside /etc, let systemd-tmpfiles link the file into place.
-			err = leaf("systemd.tmpfiles.settings.nixplore."+nx.Quote(f.Path)+`."L+".argument`,
-				nx.Raw(`"${./`+repo+`}"`), "")
+			err = leaf(option+".source", src, "")
 		}
 		if err != nil {
 			return err

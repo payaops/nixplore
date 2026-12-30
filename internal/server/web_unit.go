@@ -65,6 +65,7 @@ type unitPage struct {
 	At       string // address of the page
 	Source   string // module system of its options
 	Sections []string
+	Own      string // the file with the code of the unit, when the user writes it
 	Options  []setOption
 	Modules  []moduleChoice
 	Profiles []string // hardware profiles among the imports
@@ -143,6 +144,11 @@ func (s *Server) unit(r *http.Request) (*unitPage, error) {
 	}
 	p := &unitPage{flakePage: f, U: u, At: f.Base + "/" + u.Ref(), Source: string(u.OptionKind()), Sections: kindSections[u.Kind], Systems: model.Systems,
 		CanBuild: app.ActorFrom(r.Context()).Allowed("build")}
+	if own := f.Doc.OwnCode(u); own != nil {
+		p.Own = own.Path
+		// The other forms change nothing but that file.
+		p.Sections = slices.DeleteFunc(slices.Clone(p.Sections), func(id string) bool { return !slices.Contains([]string{"disk", "hardware", "images", "general"}, id) })
+	}
 	for _, v := range f.Units {
 		if v.Ref == u.Ref() {
 			p.View = v
@@ -200,7 +206,7 @@ func (s *Server) unit(r *http.Request) (*unitPage, error) {
 			add(moduleChoice{k.Name, k.Title, k.Summary, k.Category})
 		}
 	}
-	if f.Editable {
+	if f.Editable && p.Own == "" {
 		p.More = extends(f.Ref(), u)
 	}
 	p.Disks, p.KeepDays = diskPlans(u.Disk), s.app.Limits.KeepDays

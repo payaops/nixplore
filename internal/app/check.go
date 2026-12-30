@@ -713,7 +713,7 @@ func (p *pipeline) hashes(ctx context.Context, name string, log func(string)) (s
 	var found []string
 	for range 4 {
 		u := p.f.Doc.Unit(model.Package, name)
-		if u == nil || !unknownHash(u) {
+		if u == nil || p.f.Doc.OwnCode(u) != nil || !unknownHash(u) {
 			break
 		}
 		set := "packages." + p.system(ctx, u) + "." + u.Name
@@ -744,7 +744,7 @@ func (p *pipeline) hashes(ctx context.Context, name string, log func(string)) (s
 		}
 		found = append(found, x.Got)
 	}
-	if u := p.f.Doc.Unit(model.Package, name); u != nil && unknownHash(u) {
+	if u := p.f.Doc.Unit(model.Package, name); u != nil && p.f.Doc.OwnCode(u) == nil && unknownHash(u) {
 		return "", problem(Failed, "the hashes of %s keep changing: %s", name, strings.Join(found, ", "))
 	}
 	return strings.Join(found, ", "), nil
@@ -796,7 +796,7 @@ func (p *pipeline) unhashed() []*model.Unit {
 			data, _ := json.Marshal(u)
 			return strings.Contains(string(data), "self#"+k.Name) || strings.Contains(string(data), "."+k.Name)
 		})
-		if used && unknownHash(k) {
+		if used && p.f.Doc.OwnCode(k) == nil && unknownHash(k) {
 			out = append(out, k)
 		}
 	}
